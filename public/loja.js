@@ -12,7 +12,7 @@ async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-T
   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'erro');return d;}
 async function init(){
   const stores=await (await fetch('/api/stores')).json();
-  $('store').innerHTML=stores.map(s=>`<option value="${s.id}">${esc(s.name)}${s.isExample?' (exemplo)':''}</option>`).join('');
+  $('store').innerHTML=stores.map(s=>`<option value="${s.id}">${esc(s.name)}${s.pendingOwner?' (em implantação)':s.isExample?' (exemplo)':''}</option>`).join('');
   if(token&&myStore)show();
 }
 async function login(){
@@ -21,7 +21,10 @@ async function login(){
   }catch(e){toast(e.message);}
 }
 function show(){$('login').style.display='none';$('app').style.display='block';
-  $('storename').textContent=myStore.name;$('open').checked=myStore.open;loadOrders();loadMp();
+  $('storename').textContent=myStore.name;$('open').checked=myStore.open;
+  $('open').disabled=!!myStore.pendingOwner;
+  if(myStore.pendingOwner)toast('Loja em implantação: pedidos liberam quando o dono do app ativar.');
+  loadOrders();loadMp();
   setInterval(loadOrders,15000);
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
@@ -41,7 +44,8 @@ async function connectMp(){try{const d=await api('/api/panel/mp/connect');locati
 async function disconnectMp(){if(!confirm('Desconectar o Mercado Pago? O Pix volta pra sua chave manual.'))return;
   try{await api('/api/panel/mp/disconnect',{method:'POST',body:'{}'});loadMp();}catch(e){toast(e.message);}}
 async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'POST',body:JSON.stringify({open:$('open').checked})});
-  localStorage.setItem('cf_store',JSON.stringify(myStore));toast(myStore.open?'Loja aberta':'Loja fechada');}catch(e){toast(e.message);}}
+  localStorage.setItem('cf_store',JSON.stringify(myStore));toast(myStore.open?'Loja aberta':'Loja fechada');}
+  catch(e){$('open').checked=myStore.open;toast(e.message);}}
 async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
 async function loadOrders(){
   try{const orders=await api('/api/panel/orders');

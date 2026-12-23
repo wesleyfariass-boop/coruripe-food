@@ -22,11 +22,11 @@ function renderStores() {
   const list = stores.filter((s) => (cat === 'Todos' || s.category === cat)
     && (s.name + s.category + s.description).toLowerCase().includes(q));
   $('stores').innerHTML = list.length ? list.map((s) => `
-    <div class="store ${s.open ? '' : 'closed'}" onclick="openStore('${s.id}')">
+    <div class="store ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
       ${s.image ? `<img src="${esc(s.image)}" alt="">` : `<div class="emoji">${esc(s.emoji || '🍽️')}</div>`}
-      <div><h3>${esc(s.name)}${s.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</h3>
+      <div><h3>${esc(s.name)}${s.pendingOwner ? '<span class="badge">EM BREVE</span>' : s.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</h3>
       <p>${esc(s.description || s.category)}</p>
-      <div class="meta">${s.rating ? '★ ' + s.rating + ' • ' : ''}🕐 ${esc(s.deliveryTime)}${s.open ? '' : ' • <b>Fechada agora</b>'}</div></div>
+      <div class="meta">${s.rating ? '★ ' + s.rating + ' • ' : ''}🕐 ${esc(s.hours || s.deliveryTime)}${s.pendingOwner ? ' • <b>Pedidos em breve</b>' : s.open ? '' : ' • <b>Fechada agora</b>'}</div></div>
     </div>`).join('') : '<div class="empty">Nenhuma loja encontrada.</div>';
 }
 async function openStore(id) {
@@ -40,13 +40,13 @@ function cartQty(id) { return cart.items[id]?.qty || 0; }
 function renderMenu() {
   const cats = [...new Set(menuItems.map((i) => i.category))];
   $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
-    <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
-    <div class="sub">${esc(current.description)} • 🕐 ${esc(current.deliveryTime)}${current.open ? '' : ' • Fechada agora'}</div></header>
+    <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.pendingOwner ? '<span class="badge">EM BREVE</span>' : current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
+    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : current.open ? '' : ' • Fechada agora'}</div></header>
     ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
       <div class="item ${i.available ? '' : 'closed'}">
         ${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}
-        <div><h4>${esc(i.name)}</h4><p>${esc(i.description)}</p><div class="price">${brl(i.price)}</div></div>
-        ${!i.available ? '<span class="muted">Esgotado</span>' : cartQty(i.id)
+        <div><h4>${esc(i.name)}</h4><p>${esc(i.description)}</p><div class="price">${i.price > 0 ? brl(i.price) : 'Preço a confirmar'}</div></div>
+        ${current.pendingOwner || !current.open ? '' : !i.available ? `<span class="muted">${i.price > 0 ? 'Esgotado' : 'A confirmar'}</span>` : cartQty(i.id)
           ? `<div class="qty"><button onclick="changeQty('${i.id}',-1)">−</button><b>${cartQty(i.id)}</b><button onclick="changeQty('${i.id}',1)">+</button></div>`
           : `<button class="add" onclick="changeQty('${i.id}',1)">Adicionar</button>`}
       </div>`).join('')).join('')}`;
@@ -80,6 +80,7 @@ function openCheckout(keep) {
   const { lines, subtotal } = cartTotals();
   if (!lines.length) return;
   const store = stores.find((s) => s.id === cart.storeId) || current;
+  if (!store || store.pendingOwner || !store.open) return toast('Essa loja ainda não está recebendo pedidos.');
   const bairro = keep ? $('bairro')?.value : (saved.bairro || 'Pindorama');
   const fee = bairros[bairro] ?? 0;
   $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>

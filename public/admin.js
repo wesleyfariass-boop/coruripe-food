@@ -27,14 +27,16 @@ async function viewLojas(){
     <button class="btn" onclick="createStore()">Cadastrar loja</button>
     <p class="muted">Depois cadastra o cardápio dela aqui embaixo, em "Cardápio".</p></div>
     <h2>Lojas (${stores.length})</h2>` + stores.map(s=>`<div class="card">
-      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
-      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.open?'🟢 aberta':'🔴 fechada'}<br>
-      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO DONO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
+      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 vitrine — falta o dono aceitar e conectar o Mercado Pago':s.open?'🟢 aberta':'🔴 fechada'}<br>
+      ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.hours?'🕐 '+esc(s.hours)+'<br>':''}
+      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'— (não cadastrar sem o dono)')}<br>
       Mercado Pago: ${s.mpConnected?'✅ conectado (Pix no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
       <div class="row">
         <button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>
         <button class="btn small ghost" onclick="viewItems('${s.id}')">Cardápio</button>
-        <button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>
+        ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">Ativar loja</button>`
+          :`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`}
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${s.id}"></div></div>`).join('');
 }
@@ -54,17 +56,26 @@ function editStore(id){
     <label>Chave Pix</label><input id="e_pix" value="${esc(s.pixKey||'')}">
     <label>Comissão %</label><input id="e_comm" value="${s.commissionPct}">
     <label>Tempo de entrega</label><input id="e_time" value="${esc(s.deliveryTime||'')}">
+    <label>Endereço</label><input id="e_addr" value="${esc(s.address||'')}">
+    <label>Instagram</label><input id="e_inst" value="${esc(s.instagram||'')}">
+    <label>Horário</label><input id="e_hours" value="${esc(s.hours||'')}">
     <label>Nova senha da loja (deixa vazio pra manter)</label><input id="e_pw">
+    <label class="switch"><input type="checkbox" id="e_pending" ${s.pendingOwner?'checked':''}> Vitrine — aguardando o dono aceitar/conectar Mercado Pago (pedidos bloqueados)</label>
     <label class="switch"><input type="checkbox" id="e_ex" ${s.isExample?'checked':''}> Loja de exemplo</label>
     <button class="btn" onclick="saveStore('${id}')">Salvar</button>`;
 }
 async function saveStore(id){
   const b={name:$('e_name').value,category:$('e_cat').value,description:$('e_desc').value,
     whatsapp:$('e_whats').value,pixKey:$('e_pix').value,commissionPct:parseFloat($('e_comm').value.replace(',','.'))||0,
-    deliveryTime:$('e_time').value,isExample:$('e_ex').checked,password:$('e_pw').value||undefined};
+    deliveryTime:$('e_time').value,address:$('e_addr').value,instagram:$('e_inst').value,hours:$('e_hours').value,
+    pendingOwner:$('e_pending').checked,isExample:$('e_ex').checked,password:$('e_pw').value||undefined};
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toast(e.message);}
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
+async function activateStore(id){
+  if(!confirm('O dono aceitou, confirmou cardápio/preços/Pix e a comissão? Ativar libera os pedidos.'))return;
+  await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
+  toast('Loja ativada!');viewLojas();}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
   await api('/api/admin/stores/'+id,{method:'DELETE'});viewLojas();}
 async function viewItems(storeId){
@@ -114,7 +125,7 @@ async function viewComissao(){
   const d=await api('/api/admin/commission?month='+month);
   $('view').innerHTML=`<h2>Comissão de ${month}</h2>
     <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Já caiu</th><th>Te deve</th></tr>
-    ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
+    ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
       <td>${r.orders}</td><td>${brl(r.sales)}</td><td>${brl(r.commissionReceived||0)}</td><td><b>${brl(r.commissionDue)}</b></td></tr>`).join('')}
     <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
     <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. "Já caiu" = Pix pago no app com a comissão separada pelo Mercado Pago; "Te deve" = cobrar da loja no fim do mês. O SENSHI paga 0%.</p>`;
