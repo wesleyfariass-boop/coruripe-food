@@ -6,7 +6,11 @@ let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
 let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
 let payment = 'pix';
 const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
+/* dinheiro/cartao só pra rotular pedido antigo; checkout novo é Pix/cartão no app. */
 const PAY_LABEL = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão na entrega', cartao_credito: 'Cartão de crédito no app' };
+/* Loja sem Mercado Pago conectado aparece, mas não recebe pedido.
+   paymentEnabled vem do servidor novo; mpConnected cobre o intervalo do deploy. */
+const paymentEnabled = (store) => !!(store && (store.paymentEnabled ?? store.mpConnected));
 let cardBrick = null, mpSdkPromise = null;
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
@@ -38,7 +42,7 @@ function renderStores() {
   $('stores').innerHTML = list.length ? list.map((s) => `
     <div class="loja-card ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
       <div class="loja-foto">${s.image ? `<img src="${esc(s.image)}" alt="">` : esc(s.emoji || '🍽️')}
-        ${s.pendingOwner ? '<span class="selo breve">EM BREVE</span>' : s.isExample ? '<span class="selo breve">EXEMPLO</span>' : s.open ? '<span class="selo">Aberta agora</span>' : '<span class="selo fechada">Fechada agora</span>'}
+        ${s.pendingOwner ? '<span class="selo breve">EM BREVE</span>' : s.isExample ? '<span class="selo breve">EXEMPLO</span>' : !paymentEnabled(s) ? '<span class="selo breve">PAGAMENTO EM BREVE</span>' : s.open ? '<span class="selo">Aberta agora</span>' : '<span class="selo fechada">Fechada agora</span>'}
       </div>
       <div class="loja-info">
         <h3>${esc(s.name)}</h3>
@@ -47,7 +51,7 @@ function renderStores() {
           ${s.rating ? `<span class="nota">★ ${s.rating}</span>` : ''}
           <span class="tempo">🛵 ${esc(s.deliveryTime)}</span>
           ${horarioTexto(s) ? `<span class="tempo">${esc(horarioTexto(s))}</span>` : ''}
-          <span class="taxa">${s.pendingOwner ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
+          <span class="taxa">${s.pendingOwner || !paymentEnabled(s) ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
         </div>
       </div>
     </div>`).join('') : '<div class="empty">Nenhuma loja encontrada.</div>';
@@ -64,12 +68,12 @@ function renderMenu() {
   const cats = [...new Set(menuItems.map((i) => i.category))];
   $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
     <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.pendingOwner ? '<span class="badge">EM BREVE</span>' : current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
-    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
+    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : !paymentEnabled(current) ? '<br><b>Essa loja ainda não liberou pagamento no app — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
     ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
       <div class="item ${i.available ? '' : 'closed'}">
         ${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}
         <div><h4>${esc(i.name)}</h4><p>${esc(i.description)}</p><div class="price">${i.price > 0 ? brl(i.price) : 'Preço a confirmar'}</div></div>
-        ${current.pendingOwner || !current.open ? '' : !i.available ? `<span class="muted">${i.price > 0 ? 'Esgotado' : 'A confirmar'}</span>` : cartQty(i.id)
+        ${current.pendingOwner || !current.open || !paymentEnabled(current) ? '' : !i.available ? `<span class="muted">${i.price > 0 ? 'Esgotado' : 'A confirmar'}</span>` : cartQty(i.id)
           ? `<div class="qty"><button onclick="changeQty('${i.id}',-1)">−</button><b>${cartQty(i.id)}</b><button onclick="changeQty('${i.id}',1)">+</button></div>`
           : `<button class="add" onclick="changeQty('${i.id}',1)">Adicionar</button>`}
       </div>`).join('')).join('')}`;
@@ -131,11 +135,11 @@ async function mountCardBrick(store, total) {
       callbacks: {
         onReady: () => { if (status) status.textContent = 'Pagamento seguro pelo Mercado Pago, em 1x.'; },
         onSubmit: (cardData) => submitOrder(cardData),
-        onError: () => { if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix ou pagar na entrega.'; },
+        onError: () => { if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix.'; },
       },
     });
   } catch (e) {
-    if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix ou pagar na entrega.';
+    if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix.';
   }
 }
 function changeBairro() {
@@ -149,8 +153,10 @@ function openCheckout(keep) {
   const { lines, subtotal } = cartTotals();
   if (!lines.length) return;
   const store = stores.find((s) => s.id === cart.storeId) || current;
-  if (!store || store.pendingOwner || !store.open) return toast(store && store.opensAt && store.manualOverride !== false && store.scheduleOpen === false
-    ? `Essa loja está fechada agora — abre às ${store.opensAt}.` : 'Essa loja ainda não está recebendo pedidos.');
+  if (!store || store.pendingOwner) return toast('Essa loja ainda não está recebendo pedidos.');
+  if (!paymentEnabled(store)) return toast('Essa loja ainda não liberou pagamento no app — pedidos em breve.');
+  if (!store.open) return toast(store.opensAt && store.manualOverride !== false && store.scheduleOpen === false
+    ? `Essa loja está fechada agora — abre às ${store.opensAt}.` : 'Essa loja está fechada agora.');
   const bairro = keep ? $('bairro')?.value : (saved.bairro || 'Pindorama');
   const fee = bairros[bairro] ?? 0;
   const canCard = cardEnabled(store);
@@ -168,16 +174,12 @@ function openCheckout(keep) {
     <label>Endereço (rua, número)</label><input id="caddr" value="${esc(keep ? $('caddr').value : saved.address || '')}">
     <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
     <label>Pagamento</label>
-    <div class="pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão na entrega'],['cartao_credito','💳 Cartão de crédito']].map(([p, l]) =>
+    <div class="pay">${[['pix','Pix'],['cartao_credito','💳 Cartão de crédito']].map(([p, l]) =>
       `<button class="${payment === p ? 'on' : ''}" ${p === 'cartao_credito' && !canCard ? 'disabled' : ''} onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
-    ${!canCard ? `<p class="muted">${store.mpConnected
-      ? 'Cartão de crédito no app ainda não está liberado nesta loja.'
-      : 'Cartão de crédito no app só em loja conectada ao Mercado Pago. Nesta loja, cartão é na entrega.'}</p>` : ''}
-    ${payment === 'pix' && store.mpConnected ? `<label>Seu e-mail (pra pagar o Pix no app)</label>
+    ${!canCard ? '<p class="muted">Cartão de crédito no app ainda não está liberado nesta loja — paga no Pix.</p>' : ''}
+    ${payment === 'pix' ? `<label>Seu e-mail (pra pagar o Pix no app)</label>
       <input id="cemail" type="email" value="${esc(keep ? ($('cemail')?.value || '') : saved.email || '')}" placeholder="voce@email.com">
-      <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>`
-      : payment === 'pix' && store.pixKey ? `<p class="muted">Chave Pix da loja: <b>${esc(store.pixKey)}</b></p>` : ''}
-    ${payment === 'dinheiro' ? `<label>Troco pra quanto? (opcional)</label><input id="ctroco" inputmode="decimal" placeholder="Ex.: 100">` : ''}
+      <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>` : ''}
     ${payment === 'cartao_credito' && canCard ? `<p class="muted" id="cardbrick-status">Abrindo pagamento seguro…</p><div id="cardbrick"></div>` : ''}
     ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
     <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
@@ -190,7 +192,6 @@ async function submitOrder(cardData) {
     whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
     reference: $('cref').value.trim(), payment,
     email: (cardData && cardData.payer && cardData.payer.email) || $('cemail')?.value.trim() || '',
-    changeFor: payment === 'dinheiro' ? parseFloat(($('ctroco')?.value || '').replace(',', '.')) || null : null,
     items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
   if (payment === 'cartao_credito') {
     if (!cardData || !cardData.token) { toast('Preenche os dados do cartão.'); throw new Error('cartão incompleto'); }

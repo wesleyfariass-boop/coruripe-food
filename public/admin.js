@@ -20,12 +20,12 @@ async function viewLojas(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
   const card=s=>`<div class="card">
-      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
       WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
-      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
+      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}</p>
       <div class="row">
         ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">✅ Aprovar e ativar</button>`:''}
         ${s.whatsapp?`<a href="https://wa.me/${esc(s.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do dono</button></a>`:''}
@@ -100,7 +100,9 @@ async function saveStore(id){
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
 async function activateStore(id){
-  if(!confirm('Aprovar essa loja? Confere cardápio, preços, Pix e comissão de 10%. Ativar libera os pedidos.'))return;
+  const s=stores.find(x=>x.id===id);
+  const semMp=s&&!(s.paymentEnabled??s.mpConnected);
+  if(!confirm('Aprovar essa loja? Confere cardápio, preços e comissão de 10%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
   await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
   toast('Loja ativada!');viewLojas();}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
@@ -159,7 +161,7 @@ async function viewComissao(){
     ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
       <td>${r.orders}</td><td>${brl(r.sales)}</td><td>${brl(r.commissionReceived||0)}</td><td><b>${brl(r.commissionDue)}</b></td></tr>`).join('')}
     <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
-    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. "Já caiu" = Pix/cartão pago no app com a comissão separada pelo Mercado Pago; "Te deve" = cobrar da loja no fim do mês. O SENSHI paga 0%.</p>`;
+    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. Pagamento agora é só Pix/cartão no app: "Já caiu" = comissão separada pelo Mercado Pago na hora; "Te deve" só aparece em pedido antigo (dinheiro/cartão na entrega) ou ainda aguardando pagamento. O SENSHI paga 0%.</p>`;
 }
 function viewConfig(){
   $('view').innerHTML=`<div class="card"><h3>Trocar senha do ADM</h3>

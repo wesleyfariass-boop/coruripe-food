@@ -27,7 +27,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   $('storename').textContent=myStore.name;
   renderHours();
   $('pendingbox').innerHTML=myStore.pendingOwner
-    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Monta o cardápio aqui embaixo e conecta seu Mercado Pago — quando o dono do app aprovar, os pedidos liberam e a gente te chama no WhatsApp.</p></div>'
+    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Monta o cardápio aqui embaixo e <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (pagamento só Pix/cartão no app). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam e a gente te chama no WhatsApp.</p></div>'
     : '';
   loadOrders();loadMp();loadItems();
   setInterval(loadOrders,15000);
@@ -37,25 +37,26 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
 async function loadMp(){
   try{const s=await api('/api/panel/mp/status');
   $('mpbox').innerHTML=!s.configured
-    ? '<p class="muted">O dono do app ainda não configurou o Mercado Pago. Por enquanto o Pix cai direto na sua chave.</p>'
+    ? '<p class="muted">⚠️ O dono do app ainda não configurou o Mercado Pago. <b>Sem isso sua loja não recebe pedidos</b> — pagamento é só Pix/cartão dentro do app.</p>'
     : s.connected
     ? `<p class="muted">✅ <b>Conectado.</b> O cliente paga o Pix${s.cardConfigured ? ' ou cartão de crédito (1x)' : ''} no app, a comissão de ${s.commissionPct}% do Coruripe Food já sai separada e o resto cai na sua conta Mercado Pago na hora.</p>
        <button class="btn small ghost" onclick="disconnectMp()">Desconectar</button>`
-    : `<p class="muted">Conecte sua conta Mercado Pago pra receber Pix e cartão de crédito dentro do app, já com a comissão de ${s.commissionPct}% separada. Precisa ter chave Pix cadastrada na conta.</p>
+    : `<p class="muted">⚠️ <b>Conectar o Mercado Pago é o que libera os pedidos da sua loja.</b> Sem conectar, sua loja aparece no app mas <b>não recebe pedido</b> — pagamento é só Pix e cartão de crédito dentro do app, com a comissão de ${s.commissionPct}% já separada. É rápido e só uma vez. Precisa ter chave Pix cadastrada na conta.</p>
        <button class="btn" onclick="connectMp()">Conectar Mercado Pago</button>`;
   }catch(e){$('mpbox').innerHTML='<p class="muted">Não consegui conferir agora.</p>';}
 }
 async function connectMp(){try{const d=await api('/api/panel/mp/connect');location.href=d.url;}catch(e){toast(e.message);}}
-async function disconnectMp(){if(!confirm('Desconectar o Mercado Pago? O Pix volta pra sua chave manual.'))return;
+async function disconnectMp(){if(!confirm('Desconectar o Mercado Pago? Sua loja PARA de receber pedidos até conectar de novo.'))return;
   try{await api('/api/panel/mp/disconnect',{method:'POST',body:'{}'});loadMp();}catch(e){toast(e.message);}}
 async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'PATCH',body:JSON.stringify({open:$('open').checked})});
   localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
-  toast(myStore.open?'Loja aberta recebendo pedidos':'Loja fechada');}
+  toast(!myStore.open?'Loja fechada':(myStore.paymentEnabled??myStore.mpConnected)?'Loja aberta recebendo pedidos':'Loja aberta, mas sem Mercado Pago conectado ela não recebe pedidos');}
   catch(e){$('open').checked=myStore.open;toast(e.message);}}
 function renderHours(){
   $('open').checked=!!myStore.open;
   $('open').disabled=!!myStore.pendingOwner;
   $('open_status').textContent=myStore.pendingOwner?'Agora: ⏳ EM BREVE, aguardando aprovação'
+    :!(myStore.paymentEnabled??myStore.mpConnected)?'Agora: ⚠️ sem Mercado Pago conectado — não recebe pedidos'
     :myStore.open?'Agora: 🟢 aberta recebendo pedidos':'Agora: 🔴 fechada';
   $('h_open').value=myStore.opensAt||'';$('h_close').value=myStore.closesAt||'';
   const manual=myStore.manualOverride===true||myStore.manualOverride===false;
