@@ -25,7 +25,7 @@ async function viewLojas(){
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
       WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
-      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
+      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
       <div class="row">
         ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">✅ Aprovar e ativar</button>`:''}
         ${s.whatsapp?`<a href="https://wa.me/${esc(s.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do dono</button></a>`:''}
@@ -142,7 +142,10 @@ async function viewPedidos(){
   const orders=await api('/api/panel/orders');
   $('view').innerHTML='<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
-    ${o.paymentStatus==='pago'?'<span class="badge">PIX PAGO</span>':o.paymentStatus==='aguardando_pix'?'<span class="badge">AGUARDANDO PIX</span>':''}</h3>
+    ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
+      :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
+      :o.paymentStatus==='aguardando_pix'?'<span class="badge">AGUARDANDO PIX</span>'
+      :o.paymentStatus==='pagamento_recusado'?'<span class="badge">❌ PAGAMENTO RECUSADO</span>':''}</h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
@@ -156,7 +159,7 @@ async function viewComissao(){
     ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
       <td>${r.orders}</td><td>${brl(r.sales)}</td><td>${brl(r.commissionReceived||0)}</td><td><b>${brl(r.commissionDue)}</b></td></tr>`).join('')}
     <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
-    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. "Já caiu" = Pix pago no app com a comissão separada pelo Mercado Pago; "Te deve" = cobrar da loja no fim do mês. O SENSHI paga 0%.</p>`;
+    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. "Já caiu" = Pix/cartão pago no app com a comissão separada pelo Mercado Pago; "Te deve" = cobrar da loja no fim do mês. O SENSHI paga 0%.</p>`;
 }
 function viewConfig(){
   $('view').innerHTML=`<div class="card"><h3>Trocar senha do ADM</h3>

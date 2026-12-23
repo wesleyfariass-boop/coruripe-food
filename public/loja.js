@@ -39,9 +39,9 @@ async function loadMp(){
   $('mpbox').innerHTML=!s.configured
     ? '<p class="muted">O dono do app ainda não configurou o Mercado Pago. Por enquanto o Pix cai direto na sua chave.</p>'
     : s.connected
-    ? `<p class="muted">✅ <b>Conectado.</b> O cliente paga o Pix no app, a comissão de ${s.commissionPct}% do Coruripe Food já sai separada e o resto cai na sua conta Mercado Pago na hora.</p>
+    ? `<p class="muted">✅ <b>Conectado.</b> O cliente paga o Pix${s.cardConfigured ? ' ou cartão de crédito (1x)' : ''} no app, a comissão de ${s.commissionPct}% do Coruripe Food já sai separada e o resto cai na sua conta Mercado Pago na hora.</p>
        <button class="btn small ghost" onclick="disconnectMp()">Desconectar</button>`
-    : `<p class="muted">Conecte sua conta Mercado Pago pra receber o Pix dentro do app, já com a comissão de ${s.commissionPct}% separada. Precisa ter chave Pix cadastrada na conta.</p>
+    : `<p class="muted">Conecte sua conta Mercado Pago pra receber Pix e cartão de crédito dentro do app, já com a comissão de ${s.commissionPct}% separada. Precisa ter chave Pix cadastrada na conta.</p>
        <button class="btn" onclick="connectMp()">Conectar Mercado Pago</button>`;
   }catch(e){$('mpbox').innerHTML='<p class="muted">Não consegui conferir agora.</p>';}
 }
@@ -89,9 +89,11 @@ async function loadOrders(){
     <div class="line"><span>Entrega (${esc(o.bairro)})</span><span>${brl(o.deliveryFee)}</span></div>
     <div class="line total"><span>Total</span><span>${brl(o.total)}</span></div>
     <p class="muted">👤 ${esc(o.customerName)} • ${esc(o.address)}, ${esc(o.bairro)}${o.reference?' • '+esc(o.reference):''}<br>
-    💳 ${o.payment}${o.changeFor?' • troco pra '+brl(o.changeFor):''}
-    ${o.paymentStatus==='pago'?' • <b>✅ Pix pago no app</b>':o.paymentStatus==='aguardando_pix'?' • ⏳ aguardando Pix':''
-    }${o.paymentStatus==='pagamento_recusado'?' • ❌ Pix recusado/expirado':''}</p>
+    💳 ${{pix:'Pix',dinheiro:'Dinheiro',cartao:'Cartão na entrega',cartao_credito:'Cartão de crédito no app'}[o.payment]||o.payment}${o.changeFor?' • troco pra '+brl(o.changeFor):''}
+    ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?' • <b>💳 Cartão pago</b>':' • <b>✅ Pix pago no app</b>')
+      :o.paymentStatus==='aguardando_cartao'?' • ⏳ aguardando cartão (só prepara quando aprovar)'
+      :o.paymentStatus==='aguardando_pix'?' • ⏳ aguardando Pix':''
+    }${o.paymentStatus==='pagamento_recusado'?(o.payment==='cartao_credito'?' • ❌ Cartão recusado':' • ❌ Pix recusado/expirado'):''}</p>
     <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
     ${o.whatsapp?`<a href="https://wa.me/55${o.whatsapp}" target="_blank"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}</div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';

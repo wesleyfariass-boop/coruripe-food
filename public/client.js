@@ -6,6 +6,8 @@ let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
 let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
 let payment = 'pix';
 const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
+const PAY_LABEL = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão na entrega', cartao_credito: 'Cartão de crédito no app' };
+let cardBrick = null, mpSdkPromise = null;
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
 async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
@@ -98,7 +100,51 @@ function renderCartbar() {
   const tc = $('topoCart');
   if (tc) tc.innerHTML = '🛒' + (count ? `<span class="bolha">${count}</span>` : '');
 }
-function setPayment(p) { payment = p; openCheckout(true); }
+function setPayment(p) { unmountCardBrick(); payment = p; openCheckout(true); }
+function cardEnabled(store) { return !!(store && store.mpConnected && store.mpCardEnabled && store.mpCardPublicKey); }
+function unmountCardBrick() { if (cardBrick) { try { cardBrick.unmount(); } catch (e) {} cardBrick = null; } }
+function loadMpSdk() {
+  if (window.MercadoPago) return Promise.resolve();
+  if (!mpSdkPromise) mpSdkPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://sdk.mercadopago.com/js/v2'; s.async = true;
+    s.onload = resolve; s.onerror = () => { mpSdkPromise = null; reject(new Error('sdk')); };
+    document.head.appendChild(s);
+  });
+  return mpSdkPromise;
+}
+/* Card Payment Brick: campos seguros do Mercado Pago tokenizam o cartão
+   no navegador (1x, só crédito). Número/CVV nunca passam pelo nosso site. */
+async function mountCardBrick(store, total) {
+  const box = $('cardbrick'), status = $('cardbrick-status');
+  if (!box || !cardEnabled(store)) return;
+  try {
+    await loadMpSdk();
+    if (!$('cardbrick')) return; // checkout fechou/trocou enquanto carregava
+    const mp = new window.MercadoPago(store.mpCardPublicKey, { locale: 'pt-BR' });
+    cardBrick = await mp.bricks().create('cardPayment', 'cardbrick', {
+      initialization: { amount: Math.round(total * 100) / 100,
+        ...(saved.email ? { payer: { email: saved.email } } : {}) },
+      customization: { paymentMethods: { minInstallments: 1, maxInstallments: 1,
+          types: { included: ['credit_card'] } },
+        visual: { hideFormTitle: true } },
+      callbacks: {
+        onReady: () => { if (status) status.textContent = 'Pagamento seguro pelo Mercado Pago, em 1x.'; },
+        onSubmit: (cardData) => submitOrder(cardData),
+        onError: () => { if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix ou pagar na entrega.'; },
+      },
+    });
+  } catch (e) {
+    if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix ou pagar na entrega.';
+  }
+}
+function changeBairro() {
+  const { subtotal } = cartTotals();
+  const bairro = $('bairro').value, fee = bairros[bairro] ?? 0, total = subtotal + fee;
+  if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span>`;
+  if ($('totalline')) $('totalline').innerHTML = `<span>Total</span><span>${brl(total)}</span>`;
+  if (cardBrick && cardBrick.update) cardBrick.update({ amount: Math.round(total * 100) / 100 });
+}
 function openCheckout(keep) {
   const { lines, subtotal } = cartTotals();
   if (!lines.length) return;
@@ -107,37 +153,55 @@ function openCheckout(keep) {
     ? `Essa loja está fechada agora — abre às ${store.opensAt}.` : 'Essa loja ainda não está recebendo pedidos.');
   const bairro = keep ? $('bairro')?.value : (saved.bairro || 'Pindorama');
   const fee = bairros[bairro] ?? 0;
+  const canCard = cardEnabled(store);
+  if (payment === 'cartao_credito' && !canCard) payment = 'pix';
+  unmountCardBrick();
   $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
     ${lines.map((l) => `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
     <div class="line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
-    <div class="line"><span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span></div>
-    <div class="line total"><span>Total</span><span>${brl(subtotal + fee)}</span></div>
+    <div class="line" id="feeline"><span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span></div>
+    <div class="line total" id="totalline"><span>Total</span><span>${brl(subtotal + fee)}</span></div>
     <label>Seu nome</label><input id="cname" value="${esc(keep ? $('cname').value : saved.name || '')}">
     <label>Seu WhatsApp</label><input id="cwhats" inputmode="tel" value="${esc(keep ? $('cwhats').value : saved.whatsapp || '')}" placeholder="(82) 99999-9999">
-    <label>Bairro</label><select id="bairro" onchange="openCheckout(true)">
+    <label>Bairro</label><select id="bairro" onchange="changeBairro()">
       ${Object.entries(bairros).map(([b, f]) => `<option ${b === bairro ? 'selected' : ''} value="${esc(b)}">${esc(b)} — entrega ${brl(f)}</option>`).join('')}</select>
     <label>Endereço (rua, número)</label><input id="caddr" value="${esc(keep ? $('caddr').value : saved.address || '')}">
     <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
-    <label>Pagamento na entrega</label>
-    <div class="pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão']].map(([p, l]) =>
-      `<button class="${payment === p ? 'on' : ''}" onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
+    <label>Pagamento</label>
+    <div class="pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão na entrega'],['cartao_credito','💳 Cartão de crédito']].map(([p, l]) =>
+      `<button class="${payment === p ? 'on' : ''}" ${p === 'cartao_credito' && !canCard ? 'disabled' : ''} onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
+    ${!canCard ? `<p class="muted">${store.mpConnected
+      ? 'Cartão de crédito no app ainda não está liberado nesta loja.'
+      : 'Cartão de crédito no app só em loja conectada ao Mercado Pago. Nesta loja, cartão é na entrega.'}</p>` : ''}
     ${payment === 'pix' && store.mpConnected ? `<label>Seu e-mail (pra pagar o Pix no app)</label>
       <input id="cemail" type="email" value="${esc(keep ? ($('cemail')?.value || '') : saved.email || '')}" placeholder="voce@email.com">
       <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>`
       : payment === 'pix' && store.pixKey ? `<p class="muted">Chave Pix da loja: <b>${esc(store.pixKey)}</b></p>` : ''}
     ${payment === 'dinheiro' ? `<label>Troco pra quanto? (opcional)</label><input id="ctroco" inputmode="decimal" placeholder="Ex.: 100">` : ''}
-    <button class="btn" onclick="submitOrder()">Enviar pedido</button>
+    ${payment === 'cartao_credito' && canCard ? `<p class="muted" id="cardbrick-status">Abrindo pagamento seguro…</p><div id="cardbrick"></div>` : ''}
+    ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
     <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
   $('sheet').classList.add('open');
+  if (payment === 'cartao_credito' && canCard) mountCardBrick(store, subtotal + fee);
 }
-function closeSheet() { $('sheet').classList.remove('open'); }
-async function submitOrder() {
+function closeSheet() { unmountCardBrick(); stopPix(); $('sheet').classList.remove('open'); }
+async function submitOrder(cardData) {
   const body = { storeId: cart.storeId, customerName: $('cname').value.trim(),
     whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
-    reference: $('cref').value.trim(), payment, email: $('cemail')?.value.trim() || '',
+    reference: $('cref').value.trim(), payment,
+    email: (cardData && cardData.payer && cardData.payer.email) || $('cemail')?.value.trim() || '',
     changeFor: payment === 'dinheiro' ? parseFloat(($('ctroco')?.value || '').replace(',', '.')) || null : null,
     items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
-  if (!body.customerName || !body.whatsapp || !body.address) return toast('Preenche nome, WhatsApp e endereço.');
+  if (payment === 'cartao_credito') {
+    if (!cardData || !cardData.token) { toast('Preenche os dados do cartão.'); throw new Error('cartão incompleto'); }
+    body.card = { token: cardData.token, payment_method_id: cardData.payment_method_id,
+      issuer_id: cardData.issuer_id, installments: 1, payer: cardData.payer };
+  }
+  if (!body.customerName || !body.whatsapp || !body.address) {
+    toast('Preenche nome, WhatsApp e endereço.');
+    if (payment === 'cartao_credito') throw new Error('dados incompletos');
+    return;
+  }
   try {
     const d = await api('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     localStorage.setItem('cf_customer', JSON.stringify({ name: body.customerName, whatsapp: body.whatsapp, address: body.address, bairro: body.bairro, email: body.email }));
@@ -145,17 +209,20 @@ async function submitOrder() {
     const o = d.order;
     const txt = encodeURIComponent(`Olá, ${o.storeName}! Fiz o pedido #${o.number} no Coruripe Food.\n`
       + o.items.map((l) => `${l.qty}× ${l.name}`).join('\n')
-      + `\nTotal: ${brl(o.total)} (${o.payment})\n${o.customerName} — ${o.address}, ${o.bairro}`);
+      + `\nTotal: ${brl(o.total)} (${PAY_LABEL[o.payment] || o.payment}${o.paymentStatus === 'pago' ? ' — pago no app' : ''})\n${o.customerName} — ${o.address}, ${o.bairro}`);
+    unmountCardBrick();
     if (d.pix && d.pix.qrCode) showPix(o, d, txt);
+    else if (d.card && o.paymentStatus === 'aguardando_cartao') showCardPending(o, d, txt);
     else {
+      const cardOk = d.card && o.paymentStatus === 'pago';
       $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
-        <div style="font-size:54px">✅</div><h2 style="margin:10px 0">Pedido #${o.number} enviado!</h2>
-        <p class="muted">${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
+        <div style="font-size:54px">${cardOk ? '💳' : '✅'}</div><h2 style="margin:10px 0">${cardOk ? 'Cartão aprovado!' : `Pedido #${o.number} enviado!`}</h2>
+        <p class="muted">${cardOk ? `Pedido #${o.number} pago no cartão (1x). ` : ''}${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
         ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
         <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
     }
     if (current) renderMenu();
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); if (payment === 'cartao_credito') throw e; }
 }
 let pixTimer = null;
 function showPix(o, d, txt) {
@@ -181,6 +248,29 @@ function showPix(o, d, txt) {
         toast('Pix pago! ✅');
       } else if (s.paymentStatus === 'pagamento_recusado') {
         stopPix(); $('pixstatus').textContent = '❌ Pagamento recusado/expirado. Fala com a loja no WhatsApp.';
+      }
+    } catch (e) { /* tenta de novo */ }
+  }, 5000);
+}
+function showCardPending(o, d, txt) {
+  $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
+    <div style="font-size:54px">💳</div><h2 style="margin:10px 0">Pedido #${o.number} — conferindo o cartão</h2>
+    <p class="muted">Total <b>${brl(o.total)}</b> em 1x pra ${esc(o.storeName)}.</p>
+    <p class="muted" id="cardstatus">⏳ Aguardando a confirmação do banco… A loja só prepara depois que aprovar.</p>
+    ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Falar com a loja no WhatsApp</button></a>` : ''}
+    <button class="btn ghost" onclick="stopPix();closeSheet();back()">Voltar pras lojas</button></div>`;
+  stopPix();
+  let tries = 0;
+  pixTimer = setInterval(async () => {
+    if (++tries > 120) return stopPix(); // ~10 min
+    try {
+      const s = await api('/api/orders/' + o.id + '/payment');
+      if (s.paymentStatus === 'pago') {
+        stopPix();
+        $('cardstatus').innerHTML = '✅ <b>Cartão aprovado!</b> A loja já pode preparar.';
+        toast('Cartão aprovado! 💳');
+      } else if (s.paymentStatus === 'pagamento_recusado') {
+        stopPix(); $('cardstatus').textContent = '❌ Cartão recusado. O pedido não foi pago — fala com a loja ou pede de novo pagando no Pix.';
       }
     } catch (e) { /* tenta de novo */ }
   }, 5000);
