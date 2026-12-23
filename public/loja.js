@@ -20,11 +20,16 @@ async function login(){
     token=d.token;myStore=d.store;localStorage.setItem('cf_store_token',token);localStorage.setItem('cf_store',JSON.stringify(myStore));show();
   }catch(e){toast(e.message);}
 }
-function show(){$('login').style.display='none';$('app').style.display='block';
+async function show(){$('login').style.display='none';$('app').style.display='block';
+  try{const all=await (await fetch('/api/stores')).json();
+    const mine=all.find(s=>s.id===myStore.id);
+    if(mine){myStore=mine;localStorage.setItem('cf_store',JSON.stringify(myStore));}}catch(e){}
   $('storename').textContent=myStore.name;$('open').checked=myStore.open;
   $('open').disabled=!!myStore.pendingOwner;
-  if(myStore.pendingOwner)toast('Loja em implantação: pedidos liberam quando o dono do app ativar.');
-  loadOrders();loadMp();
+  $('pendingbox').innerHTML=myStore.pendingOwner
+    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Monta o cardápio aqui embaixo e conecta seu Mercado Pago — quando o dono do app aprovar, os pedidos liberam e a gente te chama no WhatsApp.</p></div>'
+    : '';
+  loadOrders();loadMp();loadItems();
   setInterval(loadOrders,15000);
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
@@ -43,7 +48,7 @@ async function loadMp(){
 async function connectMp(){try{const d=await api('/api/panel/mp/connect');location.href=d.url;}catch(e){toast(e.message);}}
 async function disconnectMp(){if(!confirm('Desconectar o Mercado Pago? O Pix volta pra sua chave manual.'))return;
   try{await api('/api/panel/mp/disconnect',{method:'POST',body:'{}'});loadMp();}catch(e){toast(e.message);}}
-async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'POST',body:JSON.stringify({open:$('open').checked})});
+async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'PATCH',body:JSON.stringify({open:$('open').checked})});
   localStorage.setItem('cf_store',JSON.stringify(myStore));toast(myStore.open?'Loja aberta':'Loja fechada');}
   catch(e){$('open').checked=myStore.open;toast(e.message);}}
 async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
@@ -64,4 +69,34 @@ async function loadOrders(){
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';
   }catch(e){if(/login/.test(e.message)){localStorage.removeItem('cf_store_token');location.reload();}}
 }
+
+async function loadItems(){
+  try{const items=await api('/api/panel/items');
+  $('items').innerHTML=items.length?items.map(i=>`<div style="border-top:1px solid var(--line);padding:10px 0">
+    <b>${esc(i.name)}</b> — R$ ${Number(i.price).toFixed(2).replace('.',',')}
+    <p class="muted">${esc(i.category)} • ${esc(i.description||'')} • ${i.available?'disponível':'esgotado'}</p>
+    <div class="row"><button class="btn small ghost" onclick="editPrice('${i.id}')">Editar preço</button>
+    <button class="btn small ghost" onclick="toggleItem('${i.id}',${!i.available})">${i.available?'Marcar esgotado':'Voltar'}</button>
+    <button class="btn small red" onclick="deleteItem('${i.id}')">Apagar</button></div>
+    <div id="item-${i.id}"></div></div>`).join('')
+    : '<p class="muted">Cardápio vazio ainda — adiciona o primeiro item aí em cima. 👆</p>';
+  }catch(e){$('items').innerHTML='<p class="muted">Não consegui carregar o cardápio agora.</p>';}
+}
+async function createItem(){
+  const b={name:$('i_name').value.trim(),description:$('i_desc').value.trim(),
+    price:parseFloat($('i_price').value.replace(',','.')),category:$('i_cat').value.trim()||'Cardápio',
+    image:$('i_img').value.trim()};
+  if(!b.name||!(b.price>0))return toast('Nome e preço do item.');
+  try{await api('/api/panel/items',{method:'POST',body:JSON.stringify(b)});
+    $('i_name').value=$('i_desc').value=$('i_price').value=$('i_img').value='';
+    toast('Item adicionado!');loadItems();}catch(e){toast(e.message);}
+}
+function editPrice(id){$('item-'+id).innerHTML=`<label>Novo preço R$</label>
+  <input id="p-${id}" inputmode="decimal"><button class="btn small" onclick="savePrice('${id}')">Salvar preço</button>`;}
+async function savePrice(id){const price=parseFloat($('p-'+id).value.replace(',','.'));
+  if(!(price>0))return toast('Preço inválido.');
+  try{await api('/api/panel/items/'+id,{method:'PATCH',body:JSON.stringify({price})});loadItems();}catch(e){toast(e.message);}}
+async function toggleItem(id,available){try{await api('/api/panel/items/'+id,{method:'PATCH',body:JSON.stringify({available})});loadItems();}catch(e){toast(e.message);}}
+async function deleteItem(id){if(!confirm('Apagar este item?'))return;
+  try{await api('/api/panel/items/'+id,{method:'DELETE'});loadItems();}catch(e){toast(e.message);}}
 init();

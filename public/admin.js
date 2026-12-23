@@ -15,37 +15,49 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toast(e.message));}
 
+let showCreate=false;
 async function viewLojas(){
   stores=await api('/api/admin/stores');
-  $('view').innerHTML=`<div class="card"><h3>➕ Cadastrar loja nova</h3>
+  const pending=stores.filter(s=>s.pendingOwner);
+  const card=s=>`<div class="card">
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
+      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'}<br>
+      ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
+      ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.hours?'🕐 '+esc(s.hours)+'<br>':''}
+      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
+      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
+      <div class="row">
+        ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">✅ Aprovar e ativar</button>`:''}
+        ${s.whatsapp?`<a href="https://wa.me/${esc(s.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do dono</button></a>`:''}
+        <button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>
+        <button class="btn small ghost" onclick="viewItems('${s.id}')">Cardápio</button>
+        ${!s.pendingOwner?`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
+        ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
+      </div><div id="edit-${s.id}"></div></div>`;
+  $('view').innerHTML=`
+    <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
+    ${showCreate?`<div class="card"><h3>Cadastrar loja nova</h3>
     <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
     <label>Categoria</label><input id="n_cat" placeholder="Pizza, Lanches, Açaí...">
+    <label>Nome do dono</label><input id="n_owner" placeholder="Quem é o dono">
     <label>WhatsApp da loja (com DDD)</label><input id="n_whats" inputmode="tel" placeholder="82999999999">
     <label>Chave Pix da loja</label><input id="n_pix">
     <label>Comissão % que a loja te paga</label><input id="n_comm" inputmode="decimal" value="10">
     <label>Senha do painel da loja</label><input id="n_pw" value="loja123">
-    <button class="btn" onclick="createStore()">Cadastrar loja</button>
-    <p class="muted">Depois cadastra o cardápio dela aqui embaixo, em "Cardápio".</p></div>
-    <h2>Lojas (${stores.length})</h2>` + stores.map(s=>`<div class="card">
-      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO DONO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
-      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 vitrine — falta o dono aceitar e conectar o Mercado Pago':s.open?'🟢 aberta':'🔴 fechada'}<br>
-      ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.hours?'🕐 '+esc(s.hours)+'<br>':''}
-      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'— (não cadastrar sem o dono)')}<br>
-      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
-      <div class="row">
-        <button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>
-        <button class="btn small ghost" onclick="viewItems('${s.id}')">Cardápio</button>
-        ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">Ativar loja</button>`
-          :`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`}
-        ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
-      </div><div id="edit-${s.id}"></div></div>`).join('');
+    <label class="switch"><input type="checkbox" id="n_pending" checked> Nascer EM BREVE (sem pedidos até você ativar)</label>
+    <button class="btn" onclick="createStore()">Cadastrar e montar o cardápio →</button></div>`:''}
+    ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(card).join(''):''}
+    <h2>Lojas (${stores.length})</h2>` + stores.map(card).join('');
 }
 async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
-    whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
-    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||'loja123'};
+    ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
+    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||'loja123',
+    pendingOwner:$('n_pending').checked};
   if(!b.name)return toast('Bota o nome da loja.');
-  try{await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});toast('Loja cadastrada!');viewLojas();}catch(e){toast(e.message);}
+  try{const s=await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});
+    showCreate=false;toast('Loja cadastrada! Monta o cardápio dela.');
+    stores=await api('/api/admin/stores');viewItems(s.id);}catch(e){toast(e.message);}
 }
 function editStore(id){
   const s=stores.find(x=>x.id===id);
@@ -73,7 +85,7 @@ async function saveStore(id){
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
 async function activateStore(id){
-  if(!confirm('O dono aceitou, confirmou cardápio/preços/Pix e a comissão? Ativar libera os pedidos.'))return;
+  if(!confirm('Aprovar essa loja? Confere cardápio, preços, Pix e comissão de 10%. Ativar libera os pedidos.'))return;
   await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
   toast('Loja ativada!');viewLojas();}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
@@ -87,6 +99,7 @@ async function viewItems(storeId){
     <label>Nome</label><input id="i_name"><label>Descrição</label><input id="i_desc">
     <label>Preço R$</label><input id="i_price" inputmode="decimal">
     <label>Categoria</label><input id="i_cat" placeholder="Pizzas, Lanches...">
+    <label>Foto (link da imagem, opcional)</label><input id="i_img" placeholder="https://...">
     <button class="btn" onclick="createItem('${storeId}')">Adicionar item</button></div>
     ${items.map(i=>`<div class="card"><h3>${esc(i.name)} — ${brl(i.price)}</h3>
       <p class="muted">${esc(i.category)} • ${esc(i.description||'')} • ${i.available?'disponível':'esgotado'}</p>
@@ -97,7 +110,7 @@ async function viewItems(storeId){
 }
 async function createItem(storeId){
   const b={name:$('i_name').value.trim(),description:$('i_desc').value.trim(),
-    price:parseFloat($('i_price').value.replace(',','.')),category:$('i_cat').value.trim()||'Cardápio'};
+    price:parseFloat($('i_price').value.replace(',','.')),category:$('i_cat').value.trim()||'Cardápio',image:$('i_img').value.trim()};
   if(!b.name||!(b.price>0))return toast('Nome e preço do item.');
   try{await api('/api/admin/stores/'+storeId+'/items',{method:'POST',body:JSON.stringify(b)});viewItems(storeId);}catch(e){toast(e.message);}
 }

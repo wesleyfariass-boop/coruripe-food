@@ -8,11 +8,21 @@
 <div id="login" class="card"><h3>Entrar</h3>
 <label>Sua loja</label><select id="store"></select>
 <label>Senha da loja</label><input id="pw" type="password">
-<button class="btn" onclick="login()">Entrar</button></div>
+<button class="btn" onclick="login()">Entrar</button>
+<p class="muted" style="text-align:center">Ainda não tem loja no app? <a href="/cadastrar"><b>Cadastre sua loja grátis</b></a></p></div>
 <div id="app" style="display:none">
   <div class="card"><h3 id="storename"></h3>
   <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label></div>
+  <div id="pendingbox"></div>
   <div class="card"><h3>💳 Mercado Pago</h3><div id="mpbox"><p class="muted">Conferindo…</p></div></div>
+  <div class="card"><h3>🍽️ Meu cardápio</h3>
+    <label>Nome do item</label><input id="i_name" placeholder="Ex.: Pizza grande calabresa">
+    <label>Descrição</label><input id="i_desc" placeholder="O que vem nele">
+    <label>Preço R$</label><input id="i_price" inputmode="decimal" placeholder="35,00">
+    <label>Categoria</label><input id="i_cat" placeholder="Pizzas, Lanches...">
+    <label>Foto (link da imagem, opcional)</label><input id="i_img" placeholder="https://...">
+    <button class="btn" onclick="createItem()">Adicionar item</button>
+    <div id="items"></div></div>
   <h2>Pedidos</h2><div id="orders"></div>
 </div>
 <div class="toast" id="toast"></div>

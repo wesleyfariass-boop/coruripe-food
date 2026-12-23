@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cadastre sua loja — Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png"></head>
+<body>
+<header><div class="logo" style="font-size:26px">Coruripe <span>Food</span></div>
+<div class="sub">🏪 Cadastre sua loja e venda pelo app da cidade</div></header>
+
+<div id="form" class="card">
+  <h3>Cadastrar minha loja</h3>
+  <p class="muted">Sem mensalidade. A comissão é de <b>10% só sobre o que você vender</b> pelo app — vendeu R$50, R$5 é do app e R$45 é seu, separado na hora no Pix. Sua loja nasce <b>EM BREVE</b> e libera pra pedidos depois que o dono do app aprovar. Enquanto isso você já monta o cardápio no painel.</p>
+  <label>Nome da loja</label><input id="s_name" placeholder="Ex.: Pizzaria do Centro" autocomplete="organization">
+  <label>Categoria</label><input id="s_cat" list="cats" placeholder="Pizza, Lanches, Açaí...">
+  <datalist id="cats"><option>Pizza</option><option>Lanches</option><option>Açaí</option><option>Japonesa</option><option>Padaria</option><option>Comida</option><option>Bebidas</option><option>Doces</option></datalist>
+  <label>Seu nome (dono da loja)</label><input id="s_owner" placeholder="Seu nome" autocomplete="name">
+  <label>Seu WhatsApp (com DDD)</label><input id="s_whats" inputmode="tel" placeholder="82 99999-9999" autocomplete="tel">
+  <label>Chave Pix da loja (opcional)</label><input id="s_pix" placeholder="Pode deixar pra depois">
+  <label>Crie uma senha pro painel da loja</label><input id="s_pw" type="password" placeholder="Mínimo 6 caracteres" autocomplete="new-password">
+  <label>Repete a senha</label><input id="s_pw2" type="password" autocomplete="new-password">
+  <button class="btn" onclick="signup()">Cadastrar minha loja</button>
+  <p class="muted" style="text-align:center">Já cadastrou? <a href="/loja">Entrar no painel da loja</a></p>
+</div>
+
+<div id="done" class="card" style="display:none">
+  <h3>✅ Loja cadastrada!</h3>
+  <p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Agora monta seu cardápio no painel e conecta seu Mercado Pago. Quando o dono do app aprovar, os pedidos liberam — a gente te chama no WhatsApp.</p>
+  <button class="btn" onclick="location.href='/loja'">Montar meu cardápio →</button>
+  <p class="muted" style="text-align:center"><a href="/">Ver o app como cliente</a></p>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/cadastrar.js"></script>
+</body></html>
