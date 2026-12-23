@@ -44,6 +44,60 @@ const slugify = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[
   .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || uid('loja');
 const money = (n) => Math.round(Number(n || 0) * 100) / 100;
 
+// ---------- horário de funcionamento ----------
+/* Cada loja pode ter opensAt/closesAt ("HH:MM", todo dia, fuso
+   America/Maceio; fecha pode virar a madrugada, ex.: 18:00–02:00).
+   Sem horário, vale só o botão manual (campo open), como sempre foi.
+   Com horário, a loja abre/fecha sozinha — MAS o botão manual manda
+   mais: manualOverride true/false (dono abriu/fechou na mão) fica
+   valendo até ele mudar no botão ou voltar ao automático
+   (manualOverride null). Salvar um horário novo volta ao automático. */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function parseHours(b) {
+  const opensAt = String((b || {}).opensAt || '').trim();
+  const closesAt = String((b || {}).closesAt || '').trim();
+  if (!opensAt && !closesAt) return { opensAt: null, closesAt: null };
+  if (!opensAt || !closesAt)
+    return { error: 'coloca os dois horários (abre e fecha) ou deixa os dois vazios' };
+  if (!TIME_RE.test(opensAt) || !TIME_RE.test(closesAt))
+    return { error: 'horário inválido — usa o formato HH:MM' };
+  if (opensAt === closesAt)
+    return { error: 'o horário de abrir e de fechar não pode ser igual' };
+  return { opensAt, closesAt };
+}
+const toMinutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+function nowMinutesMaceio(date) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Maceio',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date || new Date());
+  const get = (type) => Number(parts.find((p) => p.type === type).value);
+  return (get('hour') % 24) * 60 + get('minute');
+}
+/* true/false se a loja tem horário; null se não tem. */
+function inOpeningHours(store, date) {
+  if (!store.opensAt || !store.closesAt) return null;
+  const now = nowMinutesMaceio(date);
+  const opens = toMinutes(store.opensAt), closes = toMinutes(store.closesAt);
+  return opens < closes ? (now >= opens && now < closes)
+    : (now >= opens || now < closes); // vira a madrugada
+}
+/* A loja está recebendo pedido agora? Pendente nunca; manual manda;
+   depois o horário; sem horário, o botão manual antigo (open). */
+function storeOpenNow(store, date) {
+  if (store.pendingOwner) return false;
+  if (typeof store.manualOverride === 'boolean') return store.manualOverride;
+  const scheduled = inOpeningHours(store, date);
+  return scheduled === null ? !!store.open : scheduled;
+}
+/* Aplica horário novo; se mudou, volta ao automático (limpa o manual). */
+function applyHours(store, parsed) {
+  const changed = (store.opensAt || null) !== parsed.opensAt
+    || (store.closesAt || null) !== parsed.closesAt;
+  store.opensAt = parsed.opensAt;
+  store.closesAt = parsed.closesAt;
+  if (changed) { store.manualOverride = null; store.hours = ''; }
+  return changed;
+}
+
 // ---------- seed ----------
 function seedState() {
   let senshiMenu = [];
@@ -66,6 +120,7 @@ function seedState() {
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
         pixKey: '82 99111-6249', commissionPct: 0, deliveryTime: '40-60 min', rating: 4.9,
         image: '/images/senshi/logo-senshi.jpg', isExample: false, open: true, sort: 1,
+        opensAt: null, closesAt: null, manualOverride: null,
         passwordHash: sha('senshi123') },
     ],
     items,
@@ -154,9 +209,14 @@ const needStoreOrAdmin = (req, res, next) => {
   if (!p) return res.status(401).json({ error: 'login necessário' });
   req.auth = p; next();
 };
-/* ownerName (nome do dono, do cadastro público) só aparece pro ADM. */
+/* ownerName (nome do dono, do cadastro público) só aparece pro ADM.
+   open sai CALCULADO (horário + botão manual); scheduleOpen diz se o
+   horário sozinho estaria aberto (null = sem horário definido). */
 const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, ...rest } = s;
   return { ...rest, ...(admin ? { ownerName: ownerName || '' } : {}),
+    open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
+    manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
+    scheduleOpen: inOpeningHours(s),
     mpConnected: !!(mpConn && mpConn.accessToken),
     mpConnectedAt: (mpConn && mpConn.connectedAt) || null }; };
 /* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido). */
@@ -244,6 +304,8 @@ app.post('/api/stores/signup', async (req, res) => {
     return res.status(409).json({ error: 'já existe uma loja com esse nome no app' });
   if (state.stores.filter((s) => s.pendingOwner).length >= 100)
     return res.status(429).json({ error: 'cadastros pausados no momento, fala com o dono do app' });
+  const hours = parseHours(b);
+  if (hours.error) return res.status(400).json({ error: hours.error });
   const category = String(b.category || 'Comida').trim().slice(0, 40) || 'Comida';
   const emoji = /pizza/i.test(category) ? '🍕' : /lanche|burger|hamb/i.test(category) ? '🍔'
     : /açaí|acai/i.test(category) ? '🍧' : /japones|sushi/i.test(category) ? '🍣'
@@ -254,6 +316,7 @@ app.post('/api/stores/signup', async (req, res) => {
     whatsapp, pixKey: String(b.pixKey || '').trim().slice(0, 120),
     commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
     address: '', instagram: '', hours: '', isExample: false,
+    opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     pendingOwner: true, open: false, sort: 50, signupAt: new Date().toISOString(),
     passwordHash: sha(password) };
   state.stores.push(store);
@@ -272,7 +335,9 @@ app.post('/api/orders', async (req, res) => {
   const store = findStore(b.storeId);
   if (!store) return res.status(404).json({ error: 'loja não encontrada' });
   if (store.pendingOwner) return res.status(400).json({ error: 'loja em implantação — pedidos em breve' });
-  if (!store.open) return res.status(400).json({ error: 'loja fechada agora' });
+  if (!storeOpenNow(store)) return res.status(400).json({ error: 'loja fechada agora'
+    + (store.opensAt && store.manualOverride !== false && inOpeningHours(store) === false
+      ? ' — abre às ' + store.opensAt : '') });
   if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
   if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
   if (!['pix', 'dinheiro', 'cartao'].includes(b.payment)) return res.status(400).json({ error: 'forma de pagamento inválida' });
@@ -396,13 +461,34 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   await save();
   res.json(panelOrder(o));
 });
+/* Botão abrir/fechar na mão: manda mais que o horário e fica valendo
+   até o dono mudar de novo. open:null volta ao horário automático. */
 app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
-  if (s.pendingOwner && (req.body || {}).open)
+  const open = (req.body || {}).open;
+  if (open !== true && open !== false && open !== null)
+    return res.status(400).json({ error: 'informe se quer abrir ou fechar a loja' });
+  if (s.pendingOwner && open === true)
     return res.status(403).json({ error: 'loja aguardando ativação pelo dono do app' });
-  s.open = !!(req.body || {}).open;
+  if (open === null) s.manualOverride = null;
+  else { s.manualOverride = open; s.open = open; }
+  await save();
+  res.json(publicStore(s));
+});
+/* Horário de funcionamento pelo painel (dono pode ajustar mesmo
+   aguardando aprovação). Os dois vazios = sem horário, só manual. */
+app.patch('/api/panel/store/hours', needStoreOrAdmin, async (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  const parsed = parseHours({
+    opensAt: b.opensAt !== undefined ? b.opensAt : s.opensAt,
+    closesAt: b.closesAt !== undefined ? b.closesAt : s.closesAt });
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  applyHours(s, parsed);
   await save();
   res.json(publicStore(s));
 });
@@ -484,6 +570,8 @@ app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map(
 app.post('/api/admin/stores', needAdmin, async (req, res) => {
   const b = req.body || {};
   if (!b.name) return res.status(400).json({ error: 'nome da loja é obrigatório' });
+  const hours = parseHours(b);
+  if (hours.error) return res.status(400).json({ error: hours.error });
   let id = slugify(b.name);
   if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
   const store = { id, name: String(b.name).slice(0, 80), category: b.category || 'Comida',
@@ -493,6 +581,7 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     commissionPct: Math.max(0, Math.min(50, Number(b.commissionPct) || 0)),
     deliveryTime: b.deliveryTime || '30-45 min', rating: null, image: b.image || '',
     address: b.address || '', instagram: b.instagram || '', hours: b.hours || '',
+    opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     isExample: !!b.isExample, pendingOwner: !!b.pendingOwner,
     open: b.pendingOwner ? false : b.open !== false,
     sort: Number(b.sort) || 10, passwordHash: sha(b.password || 'loja123') };
@@ -504,14 +593,27 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   const s = findStore(req.params.id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const b = req.body || {};
+  const wasPending = !!s.pendingOwner;
+  let parsedHours = null;
+  if (b.opensAt !== undefined || b.closesAt !== undefined) {
+    parsedHours = parseHours({
+      opensAt: b.opensAt !== undefined ? b.opensAt : s.opensAt,
+      closesAt: b.closesAt !== undefined ? b.closesAt : s.closesAt });
+    if (parsedHours.error) return res.status(400).json({ error: parsedHours.error });
+  }
   for (const k of ['name', 'category', 'emoji', 'description', 'pixKey', 'deliveryTime', 'image', 'address', 'instagram', 'hours'])
     if (b[k] !== undefined) s[k] = String(b[k]).slice(0, 200);
+  if (parsedHours) applyHours(s, parsedHours); // horário mudou = volta ao automático
   if (b.whatsapp !== undefined) s.whatsapp = String(b.whatsapp).replace(/\D/g, '');
   if (b.commissionPct !== undefined) s.commissionPct = Math.max(0, Math.min(50, Number(b.commissionPct) || 0));
   if (b.isExample !== undefined) s.isExample = !!b.isExample;
   if (b.pendingOwner !== undefined) s.pendingOwner = !!b.pendingOwner;
-  if (s.pendingOwner) s.open = false;
-  else if (b.open !== undefined) s.open = !!b.open;
+  if (s.pendingOwner) { s.open = false; s.manualOverride = null; }
+  else if (b.open !== undefined) {
+    if (wasPending && b.open) { s.open = true; s.manualOverride = null; } // ativação: segue o horário
+    else if (b.open === null) s.manualOverride = null; // voltar ao automático
+    else { s.open = !!b.open; s.manualOverride = !!b.open; } // abrir/fechar na mão
+  }
   if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
   if (b.password) s.passwordHash = sha(b.password);
   await save();
@@ -595,6 +697,8 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 
 app.initDb = initDb;
 app.migrateShowcaseStores = migrateShowcaseStores; // teste da migração
+app.storeOpenNow = storeOpenNow; // teste do horário
+app.inOpeningHours = inOpeningHours;
 module.exports = app;
 if (require.main === module) {
   initDb().then(() => app.listen(process.env.PORT || 3000,
