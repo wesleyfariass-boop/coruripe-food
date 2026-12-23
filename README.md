@@ -5,12 +5,12 @@ Dono: Wesley (Cumpadi). Ele cobra comissão % das lojas; o **SENSHI** fica no
 topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
 
 ## Telas
-- `/` — cliente: lojas, cardápio, carrinho, checkout (Pix/dinheiro/cartão na
-  entrega), taxa por bairro (Pindorama R$3, Botafogo R$7, Santa Terezinha R$8,
-  Bom Sucesso R$7). Ao enviar, o pedido cai no painel da loja e o cliente pode
-  confirmar no WhatsApp da loja. Se a loja conectou o Mercado Pago, o Pix é
-  pago dentro do app (QR + copia-e-cola, confirmação automática) e a comissão
-  já sai separada.
+- `/` — cliente: lojas, cardápio, carrinho, checkout (Pix, dinheiro, cartão
+  na entrega e cartão de crédito no app), taxa por bairro (Pindorama R$3,
+  Botafogo R$7, Santa Terezinha R$8, Bom Sucesso R$7). Ao enviar, o pedido
+  cai no painel da loja e o cliente pode confirmar no WhatsApp da loja. Se a
+  loja conectou o Mercado Pago, Pix e cartão de crédito (1x) são pagos dentro
+  do app, com confirmação automática e comissão já separada.
 - `/loja` — painel da loja: pedidos, aceitar/recusar, etapas
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
   funcionamento, conectar/desconectar o Mercado Pago.
@@ -86,12 +86,28 @@ itens com preço. A loja entra no app na hora; o dono dela usa `/loja` com a
 senha que você definiu.
 
 ## Pagamento dividido — Mercado Pago (split 1:1)
-Com a loja conectada, o cliente paga o Pix dentro do app e o Mercado Pago
-divide sozinho: a taxa dele sai primeiro da parte da loja e a comissão do
-Coruripe Food (`application_fee`, % da loja sobre os itens, sem a taxa de
-entrega) cai na conta do dono na hora. Loja sem conectar continua no Pix
-manual (chave da loja, comissão cobrada no fim do mês em ADM → Comissão:
-"Já caiu" × "Te deve").
+Com a loja conectada, o cliente paga Pix ou cartão de crédito (1x) dentro do
+app e o Mercado Pago divide sozinho: a taxa dele sai primeiro da parte da
+loja e a comissão do Coruripe Food (`application_fee`, % da loja sobre os
+itens, sem a taxa de entrega) cai na conta do dono na hora. Loja sem conectar
+continua no Pix manual (chave da loja, comissão cobrada no fim do mês em
+ADM → Comissão: "Já caiu" × "Te deve") e **não** oferece cartão no app —
+comissão não depende de cobrar depois.
+
+**Cartão de crédito (Checkout Transparente + Card Payment Brick):** os campos
+seguros do Brick (SDK JS oficial do Mercado Pago) tokenizam o cartão no
+navegador do cliente; número/CVV nunca passam pelo nosso servidor nem ficam
+salvos (só o token de uso único vai pro backend, e nem ele é salvo). Escolha
+pela doc oficial do split 1:1: no frontend vai a `public_key` da aplicação do
+marketplace (integrador) e no backend o pagamento é criado em `/v1/payments`
+com o `access_token` OAuth da loja + `application_fee` — mesmo contrato do
+Pix, sem redirect do Checkout Pro. Parcelamento travado em **1x** no Brick
+(`maxInstallments: 1`, só `credit_card`) e no servidor. Aprovado marca pago;
+recusado na hora não vira pedido pra loja (cliente tenta outro cartão/Pix);
+pendente fica "aguardando cartão" com polling + webhook iguais aos do Pix, e
+a loja só prepara quando aprovar. Painel/ADM mostram "💳 Cartão pago" /
+"⏳ aguardando cartão". 3DS não está ligado nesta versão (padrão do MP);
+validar com um pedido pequeno real antes de divulgar.
 
 ### O que o Wesley precisa fazer (uma vez)
 1. Entrar em **Mercado Pago Developers** (mercadopago.com.br/developers) com a
@@ -103,30 +119,39 @@ manual (chave da loja, comissão cobrada no fim do mês em ADM → Comissão:
 4. Em **Webhooks → Configurar notificações** (modo produção): URL
    `https://coruripe-food.vercel.app/api/mp/webhook`, evento **Pagamentos**
    (`payment`). Salvar e copiar a **chave secreta** gerada.
-5. Nas credenciais de **produção** da aplicação, pegar **Client ID** e
-   **Client Secret** e cadastrar na Vercel (Settings → Environment Variables
-   do projeto `coruripe-food`), junto com a chave do webhook:
+5. Nas credenciais de **produção** da aplicação, pegar **Client ID**,
+   **Client Secret** e **Public Key** e cadastrar na Vercel (Settings →
+   Environment Variables do projeto `coruripe-food`), junto com a chave do
+   webhook:
    - `MP_CLIENT_ID` = Client ID da aplicação
    - `MP_CLIENT_SECRET` = Client Secret da aplicação
+   - `MP_PUBLIC_KEY` = Public Key de produção da aplicação (libera o cartão
+     de crédito no app; sem ela o botão fica desativado e o Pix segue normal)
    - `MP_WEBHOOK_SECRET` = chave secreta do webhook
-   (Nunca mandar esses valores no chat/WhatsApp; digitar direto na Vercel.)
+   (Nunca mandar esses valores no chat/WhatsApp; digitar direto na Vercel.
+   A Public Key em si é pública — ela vai no navegador do cliente — mas
+   cadastrar direto na Vercel do mesmo jeito.)
 6. Redeploy na Vercel pra valer.
 7. Cada loja entra em `/loja` → **Conectar Mercado Pago** e autoriza com a
    conta Mercado Pago dela (precisa ter **chave Pix cadastrada** na conta).
-   O SENSHI também pode conectar (comissão 0%: recebe o Pix no app sem taxa
-   de comissão). O token da loja vale 180 dias; o app renova sozinho com o
-   refresh token e, se vencer, é só conectar de novo no painel.
-8. Testar primeiro com um pedido pequeno de verdade e conferir a divisão no
-   extrato das duas contas antes de divulgar pras lojas.
+   O SENSHI também pode conectar (comissão 0%: recebe Pix/cartão no app sem
+   taxa de comissão). O token da loja vale 180 dias; o app renova sozinho com
+   o refresh token e, se vencer, é só conectar de novo no painel.
+8. Testar primeiro com um pedido pequeno de verdade (Pix e cartão) e conferir
+   a divisão no extrato das duas contas antes de divulgar pras lojas. No
+   cartão, conferir também a taxa do Mercado Pago do crédito, que sai da
+   parte da loja antes da comissão.
 
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
   pequena; se crescer muito, migrar pra tabelas separadas.
-- Pix dentro do app só pra loja conectada ao Mercado Pago (ver acima); sem
-  conectar, pagamento é na entrega (Pix direto pra chave da loja) e o app
-  não confere esse Pix no banco. Dinheiro/cartão continuam na entrega.
+- Pix/cartão dentro do app só pra loja conectada ao Mercado Pago (cartão
+  exige também `MP_PUBLIC_KEY`); sem conectar, pagamento é na entrega (Pix
+  direto pra chave da loja, dinheiro ou maquininha) e o app não confere esse
+  Pix no banco.
 - Comissão calculada sobre os itens (sem taxa de entrega), pedidos não
-  recusados do mês; no Pix conectado ela já cai separada, no resto a
-  cobrança é manual (ADM mostra quanto cada loja deve).
+  recusados do mês; no Pix/cartão conectado ela já cai separada, no resto a
+  cobrança é manual (ADM mostra quanto cada loja deve). Pagamento recusado/
+  estornado não entra na comissão.
 - Sem notificação push: a loja vê o pedido com a página do painel aberta
   (atualiza sozinha a cada 15s) + confirmação no WhatsApp dela.
