@@ -81,10 +81,35 @@ const mpMock = http.createServer((req, res) => {
       ['senshi', 'daruma', 'jo-burgerr', 'panificacao-doce-mel'], 'ativada/conectada/com Pix fica');
     assert.deepStrictEqual(activated.items.map((i) => i.id), ['a']);
 
+    // ---------- horário de funcionamento (unidade, fuso America/Maceio = UTC-3) ----------
+    const lojaHorario = { opensAt: '11:00', closesAt: '22:00', open: false, manualOverride: null };
+    assert.strictEqual(app.inOpeningHours(lojaHorario, new Date('2026-12-23T13:59:00Z')), false, '10:59 em Maceio: fechada');
+    assert.strictEqual(app.inOpeningHours(lojaHorario, new Date('2026-12-23T14:00:00Z')), true, '11:00: abre');
+    assert.strictEqual(app.inOpeningHours(lojaHorario, new Date('2026-12-24T00:59:00Z')), true, '21:59: aberta');
+    assert.strictEqual(app.inOpeningHours(lojaHorario, new Date('2026-12-24T01:00:00Z')), false, '22:00: fecha');
+    const lojaMadrugada = { opensAt: '18:00', closesAt: '02:00', open: false, manualOverride: null };
+    assert.strictEqual(app.inOpeningHours(lojaMadrugada, new Date('2026-12-23T20:59:00Z')), false, '17:59: fechada');
+    assert.strictEqual(app.inOpeningHours(lojaMadrugada, new Date('2026-12-23T21:00:00Z')), true, '18:00: abre');
+    assert.strictEqual(app.inOpeningHours(lojaMadrugada, new Date('2026-12-24T04:59:00Z')), true, '01:59: ainda aberta');
+    assert.strictEqual(app.inOpeningHours(lojaMadrugada, new Date('2026-12-24T05:00:00Z')), false, '02:00: fecha');
+    assert.strictEqual(app.inOpeningHours(lojaMadrugada, new Date('2026-12-23T15:00:00Z')), false, '12:00: fechada');
+    // botão manual manda mais que o horário
+    const dentro = new Date('2026-12-23T18:00:00Z'); // 15:00 em Maceio
+    const fora = new Date('2026-12-23T12:00:00Z'); // 09:00 em Maceio
+    assert.strictEqual(app.storeOpenNow({ ...lojaHorario, manualOverride: false }, dentro), false, 'fechou na mão dentro do horário: fechada');
+    assert.strictEqual(app.storeOpenNow({ ...lojaHorario, manualOverride: true }, fora), true, 'abriu na mão fora do horário: aberta');
+    assert.strictEqual(app.storeOpenNow({ ...lojaHorario, manualOverride: true, pendingOwner: true }, dentro), false, 'pendente nunca abre');
+    // sem horário: comportamento antigo, só o botão manual
+    assert.strictEqual(app.inOpeningHours({ open: true }, dentro), null);
+    assert.strictEqual(app.storeOpenNow({ open: true }, fora), true);
+    assert.strictEqual(app.storeOpenNow({ open: false }, dentro), false);
+
     let r = await call('/api/health'); assert.strictEqual(r.body.ok, true);
     r = await call('/api/stores');
     assert.strictEqual(r.body[0].id, 'senshi', 'SENSHI no topo');
     assert.strictEqual(r.body[0].commissionPct, 0);
+    assert.strictEqual(r.body[0].opensAt, null, 'SENSHI sem horário: comportamento não muda');
+    assert.strictEqual(r.body[0].open, true, 'SENSHI aberta pelo botão manual, como sempre');
     assert.strictEqual(r.body.filter((s) => s.isExample).length, 0, 'sem lojas de exemplo');
     assert.deepStrictEqual(r.body.map((s) => s.id), ['senshi'], 'só o SENSHI no app');
     assert.ok(!JSON.stringify(r.body).includes('passwordHash'), 'hash de senha não vaza');
@@ -234,6 +259,87 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body.order.total, 53);
     assert.strictEqual(r.body.order.commissionAmount, 5, 'comissão 10% do cadastro público');
 
+    // ---------- horário de funcionamento (fluxo completo) ----------
+    const maceioNow = (() => { const p = new Intl.DateTimeFormat('en-GB',
+      { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date()); const g = (t) => Number(p.find((x) => x.type === t).value);
+      return (g('hour') % 24) * 60 + g('minute'); })();
+    const fmtHora = (min) => { min = ((min % 1440) + 1440) % 1440;
+      return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0'); };
+    const foraAbre = fmtHora(maceioNow + 120), foraFecha = fmtHora(maceioNow + 180); // janela daqui a 2h
+    const dentroAbre = fmtHora(maceioNow - 60), dentroFecha = fmtHora(maceioNow + 60); // janela de agora
+    r = await signup({ name: 'Horario Teste', ownerName: 'Hora', whatsapp: '82977776666',
+      password: 'hora1234', opensAt: '18:00' });
+    assert.strictEqual(r.status, 400, 'só um horário é recusado');
+    r = await signup({ name: 'Horario Teste', ownerName: 'Hora', whatsapp: '82977776666',
+      password: 'hora1234', opensAt: '18:00', closesAt: '18:00' });
+    assert.strictEqual(r.status, 400, 'abrir = fechar é recusado');
+    r = await signup({ name: 'Horario Teste', category: 'Lanches', ownerName: 'Hora Dona',
+      whatsapp: '82977776666', password: 'hora1234', opensAt: '18:00', closesAt: '02:00' });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.store.opensAt, r.body.store.closesAt], ['18:00', '02:00'],
+      'horário do cadastro público salvo (vira a madrugada)');
+    assert.strictEqual(r.body.store.manualOverride, null);
+    const horaH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/panel/items', { method: 'POST', headers: horaH,
+      body: JSON.stringify({ name: 'Item Horario', price: 20, category: 'Lanches' }) });
+    const itemHorario = r.body.id;
+    const pedidoHorario = () => call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'horario-teste', customerName: 'Teste', whatsapp: '82999999999',
+      address: 'Rua H, 8', bairro: 'Pindorama', payment: 'dinheiro',
+      items: [{ id: itemHorario, qty: 1 }] }) });
+    // dono ajusta o horário aguardando aprovação; inválido é recusado
+    r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ opensAt: '25:00', closesAt: '22:00' }) });
+    assert.strictEqual(r.status, 400, 'hora inválida recusada');
+    r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ opensAt: foraAbre, closesAt: foraFecha }) });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.scheduleOpen, false);
+    // Wesley aprova: ativação NÃO vira abertura manual — segue o horário (fechada agora)
+    r = await call('/api/admin/stores/horario-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ pendingOwner: false, open: true }) });
+    assert.strictEqual(r.body.manualOverride, null, 'ativação volta pro automático');
+    assert.strictEqual(r.body.open, false, 'fora do horário: fechada mesmo aprovada');
+    r = await pedidoHorario();
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, new RegExp('abre às ' + foraAbre));
+    // abriu na mão fora do horário: recebe pedido
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ open: true }) });
+    assert.deepStrictEqual([r.body.open, r.body.manualOverride], [true, true]);
+    r = await pedidoHorario(); assert.strictEqual(r.status, 201, 'manual aberto fora do horário recebe');
+    // fechou na mão: bloqueia; voltar ao automático: bloqueia pelo horário
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ open: false }) });
+    assert.deepStrictEqual([r.body.open, r.body.manualOverride], [false, false]);
+    r = await pedidoHorario(); assert.strictEqual(r.status, 400);
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ open: null }) });
+    assert.deepStrictEqual([r.body.open, r.body.manualOverride], [false, null], 'automático fora do horário');
+    r = await pedidoHorario(); assert.strictEqual(r.status, 400); assert.match(r.body.error, /abre às/);
+    // horário novo que inclui agora: salvar volta ao automático e abre sozinha
+    r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ opensAt: dentroAbre, closesAt: dentroFecha }) });
+    assert.deepStrictEqual([r.body.open, r.body.scheduleOpen, r.body.manualOverride], [true, true, null]);
+    r = await pedidoHorario(); assert.strictEqual(r.status, 201, 'dentro do horário recebe');
+    // fechou na mão dentro do horário: fica fechada, sem prometer "abre às"
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ open: false }) });
+    assert.deepStrictEqual([r.body.open, r.body.scheduleOpen], [false, true]);
+    r = await pedidoHorario();
+    assert.strictEqual(r.status, 400); assert.doesNotMatch(r.body.error, /abre às/);
+    // ADM editar sem mudar o horário não desfaz o fechamento manual
+    r = await call('/api/admin/stores/horario-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ commissionPct: 10, opensAt: dentroAbre, closesAt: dentroFecha }) });
+    assert.strictEqual(r.body.manualOverride, false, 'edição sem mudar horário mantém o manual');
+    // tirar o horário: volta a valer só o botão manual (estava fechada na mão)
+    r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ opensAt: null, closesAt: null }) });
+    assert.deepStrictEqual([r.body.opensAt, r.body.scheduleOpen, r.body.open], [null, null, false]);
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: horaH,
+      body: JSON.stringify({ open: true }) });
+    assert.strictEqual(r.body.open, true);
+    r = await pedidoHorario(); assert.strictEqual(r.status, 201, 'sem horário, manual aberto recebe');
+
     // ---------- Mercado Pago split 1:1 (mock, sem rede real) ----------
     // loja nova 10% + item R$50, login dela, conectar via OAuth
     r = await call('/api/admin/stores', { method: 'POST', headers: adminH, body: JSON.stringify({
@@ -333,6 +439,6 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body.pix, null);
     assert.strictEqual(mpCalls.filter((c) => c.url === '/v1/payments').length, paymentsBefore);
 
-    console.log('OK — todos os testes passaram (pedido, taxa, comissão, painel, ADM, Mercado Pago split).');
+    console.log('OK — todos os testes passaram (pedido, taxa, comissão, horário, painel, ADM, Mercado Pago split).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
