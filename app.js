@@ -13,6 +13,9 @@
  *   DATABASE_URL    Postgres (Supabase). Sem ela = memória.
  *   ADMIN_PASSWORD  Senha inicial do ADM do dono (trocar depois no ADM).
  *   TOKEN_SECRET    Segredo dos tokens de login.
+ *   MP_CLIENT_ID / MP_CLIENT_SECRET / MP_WEBHOOK_SECRET
+ *                   App marketplace no Mercado Pago Developers (split 1:1).
+ *                   Sem elas, o Pix continua manual (chave da loja).
  *   PORT            Porta local (padrão 3000).
  *
  * Estado inteiro num documento JSON (tabela cf_state, 1 linha): lojas,
@@ -23,6 +26,7 @@ const express = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const mp = require('./mp');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -140,8 +144,60 @@ const needStoreOrAdmin = (req, res, next) => {
   if (!p) return res.status(401).json({ error: 'login necessário' });
   req.auth = p; next();
 };
-const publicStore = (s) => { const { passwordHash, ...rest } = s; return rest; };
+const publicStore = (s) => { const { passwordHash, mp: mpConn, ...rest } = s;
+  return { ...rest, mpConnected: !!(mpConn && mpConn.accessToken),
+    mpConnectedAt: (mpConn && mpConn.connectedAt) || null }; };
+/* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido). */
+const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
+  applicationFee: o.mp.applicationFee } } : o;
 const findStore = (id) => state.stores.find((s) => s.id === id);
+
+// ---------- Mercado Pago (split 1:1) ----------
+/* state do OAuth assinado (loja + validade), sem guardar nada no banco. */
+function mpState(storeId) {
+  const body = Buffer.from(JSON.stringify({ storeId, exp: Date.now() + 15 * 60000,
+    nonce: crypto.randomBytes(6).toString('hex') })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
+}
+function mpStateStore(stateParam) {
+  const [body, sig] = String(stateParam || '').split('.');
+  if (!body || sig !== crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url')) return null;
+  try { const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return p.exp > Date.now() ? p.storeId : null; } catch (e) { return null; }
+}
+async function mpSaveTokens(store, d) {
+  store.mp = { userId: String(d.user_id || ''), accessToken: d.access_token,
+    refreshToken: d.refresh_token || '', publicKey: d.public_key || '',
+    connectedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + (Number(d.expires_in) || 15552000) * 1000).toISOString() };
+  await save();
+}
+/* Token do vendedor válido; renova com refresh_token perto do vencimento. */
+async function mpSellerToken(store) {
+  if (!store.mp || !store.mp.accessToken) return null;
+  const soon = Date.now() + 7 * 864e5;
+  if (store.mp.refreshToken && new Date(store.mp.expiresAt).getTime() < soon) {
+    try { await mpSaveTokens(store, await mp.refreshToken(store.mp.refreshToken)); }
+    catch (e) { /* mantém o atual; se já venceu, a loja reconecta no painel */ }
+  }
+  return store.mp.accessToken;
+}
+function mpApplyPaymentStatus(order, status) {
+  if (!order.mp) return;
+  order.mp.status = status;
+  if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString(); }
+  else if (['rejected', 'cancelled'].includes(status)) order.paymentStatus = 'pagamento_recusado';
+  else if (['refunded', 'charged_back'].includes(status)) order.paymentStatus = 'estornado';
+  else if (order.paymentStatus !== 'pago') order.paymentStatus = 'aguardando_pix';
+}
+async function mpRefreshOrder(order) {
+  const store = findStore(order.storeId);
+  const token = store && await mpSellerToken(store);
+  if (!token || !order.mp) return;
+  const d = await mp.getPayment({ sellerToken: token, paymentId: order.mp.paymentId });
+  mpApplyPaymentStatus(order, d.status);
+  await save();
+}
 
 // ---------- público ----------
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
@@ -171,6 +227,10 @@ app.post('/api/orders', async (req, res) => {
     if (!item || !item.available) return res.status(400).json({ error: 'item indisponível: ' + (it.id || '') });
     lines.push({ id: item.id, name: item.name, price: item.price, qty, note: String(it.note || '').slice(0, 200) });
   }
+  const useMp = b.payment === 'pix' && store.mp && store.mp.accessToken && mp.configured();
+  const payerEmail = String(b.email || '').trim().slice(0, 120);
+  if (useMp && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payerEmail))
+    return res.status(400).json({ error: 'informe seu e-mail pra pagar o Pix no app' });
   const subtotal = money(lines.reduce((a, l) => a + l.price * l.qty, 0));
   const deliveryFee = BAIRROS[b.bairro];
   const order = {
@@ -181,15 +241,73 @@ app.post('/api/orders', async (req, res) => {
     items: lines, subtotal, deliveryFee, total: money(subtotal + deliveryFee),
     commissionPct: store.commissionPct, commissionAmount: money(subtotal * store.commissionPct / 100),
     status: 'recebido', createdAt: new Date().toISOString(),
+    paymentStatus: useMp ? 'aguardando_pix' : 'na_entrega',
   };
   state.orders.push(order);
+  if (useMp) {
+    try {
+      const token = await mpSellerToken(store);
+      const pay = await mp.createPixPayment({ sellerToken: token, amount: order.total,
+        applicationFee: order.commissionAmount,
+        description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
+        externalReference: order.id, payerEmail });
+      order.mp = { paymentId: pay.paymentId, status: pay.status,
+        applicationFee: order.commissionAmount, qrCode: pay.qrCode,
+        qrCodeBase64: pay.qrCodeBase64, ticketUrl: pay.ticketUrl };
+      mpApplyPaymentStatus(order, pay.status);
+    } catch (e) {
+      state.orders = state.orders.filter((o) => o.id !== order.id);
+      return res.status(502).json({ error: 'não consegui gerar o Pix agora, tenta de novo ou paga na entrega' });
+    }
+  }
   await save();
-  res.status(201).json({ order, storeWhatsapp: store.whatsapp, storePixKey: store.pixKey });
+  res.status(201).json({ order: panelOrder(order), storeWhatsapp: store.whatsapp,
+    storePixKey: useMp ? '' : store.pixKey,
+    pix: order.mp ? { qrCode: order.mp.qrCode, qrCodeBase64: order.mp.qrCodeBase64,
+      ticketUrl: order.mp.ticketUrl, paymentStatus: order.paymentStatus } : null });
 });
 app.get('/api/orders/:id', (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
-  res.json({ id: o.id, number: o.number, storeName: o.storeName, status: o.status, total: o.total, createdAt: o.createdAt });
+  res.json({ id: o.id, number: o.number, storeName: o.storeName, status: o.status,
+    paymentStatus: o.paymentStatus || 'na_entrega', total: o.total, createdAt: o.createdAt });
+});
+/* Polling do Pix: confere no Mercado Pago e devolve QR + status. */
+app.get('/api/orders/:id/payment', async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  if (o.mp && o.paymentStatus === 'aguardando_pix') {
+    try { await mpRefreshOrder(o); } catch (e) { /* tenta no próximo polling */ }
+  }
+  res.json({ id: o.id, number: o.number, total: o.total,
+    paymentStatus: o.paymentStatus || 'na_entrega',
+    pix: o.mp ? { qrCode: o.mp.qrCode, qrCodeBase64: o.mp.qrCodeBase64,
+      ticketUrl: o.mp.ticketUrl, status: o.mp.status } : null });
+});
+/* Webhook do Mercado Pago (tópico payment): valida a assinatura e confirma
+   o status na API — o corpo da notificação nunca é a verdade. */
+app.post('/api/mp/webhook', async (req, res) => {
+  const body = req.body || {};
+  const dataId = (body.data && body.data.id) || req.query['data.id'] || '';
+  const type = body.type || req.query.type || '';
+  if (!mp.validWebhookSignature({ signature: req.headers['x-signature'],
+    requestId: req.headers['x-request-id'], dataId }))
+    return res.status(401).json({ error: 'assinatura inválida' });
+  if (type && type !== 'payment') return res.json({ ok: true, ignored: type });
+  const order = state.orders.find((o) => o.mp && o.mp.paymentId === String(dataId));
+  if (!order) return res.json({ ok: true, unknown: true });
+  try { await mpRefreshOrder(order); }
+  catch (e) { return res.status(500).json({ error: 'não consegui confirmar, tenta de novo' }); }
+  res.json({ ok: true, paymentStatus: order.paymentStatus });
+});
+/* Volta do OAuth da loja: troca o code pelo token do vendedor. */
+app.get('/api/mp/callback', async (req, res) => {
+  const storeId = mpStateStore(req.query.state);
+  const store = storeId && findStore(storeId);
+  if (!store || !req.query.code) return res.redirect('/loja?mp=erro');
+  try { await mpSaveTokens(store, await mp.exchangeCode(String(req.query.code))); }
+  catch (e) { return res.redirect('/loja?mp=erro'); }
+  res.redirect('/loja?mp=ok');
 });
 
 // ---------- login ----------
@@ -210,7 +328,7 @@ app.get('/api/panel/orders', needStoreOrAdmin, (req, res) => {
   let orders = [...state.orders].reverse();
   if (req.auth.role === 'store') orders = orders.filter((o) => o.storeId === req.auth.storeId);
   else if (req.query.storeId) orders = orders.filter((o) => o.storeId === req.query.storeId);
-  res.json(orders.slice(0, 200));
+  res.json(orders.slice(0, 200).map(panelOrder));
 });
 app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
@@ -219,7 +337,7 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
   o.status = req.body.status;
   await save();
-  res.json(o);
+  res.json(panelOrder(o));
 });
 app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
@@ -228,6 +346,29 @@ app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   s.open = !!(req.body || {}).open;
   await save();
   res.json(publicStore(s));
+});
+
+app.get('/api/panel/mp/status', needStoreOrAdmin, (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  res.json({ configured: mp.configured(), connected: !!(s.mp && s.mp.accessToken),
+    connectedAt: (s.mp && s.mp.connectedAt) || null, commissionPct: s.commissionPct });
+});
+app.get('/api/panel/mp/connect', needStoreOrAdmin, (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (!mp.configured()) return res.status(400).json({ error: 'Mercado Pago ainda não configurado pelo dono do app' });
+  res.json({ url: mp.authUrl(mpState(s.id)) });
+});
+app.post('/api/panel/mp/disconnect', needStoreOrAdmin, async (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  delete s.mp;
+  await save();
+  res.json({ ok: true, connected: false });
 });
 
 // ---------- ADM do dono ----------
@@ -312,12 +453,18 @@ app.get('/api/admin/commission', needAdmin, (req, res) => {
   const rows = state.stores.map((s) => {
     const orders = state.orders.filter((o) => o.storeId === s.id
       && o.createdAt.startsWith(month) && o.status !== 'recusado');
+    const received = orders.filter((o) => o.mp && o.paymentStatus === 'pago');
+    const due = orders.filter((o) => !(o.mp && o.paymentStatus === 'pago'));
     return { storeId: s.id, storeName: s.name, isExample: s.isExample,
       commissionPct: s.commissionPct, orders: orders.length,
+      mpConnected: !!(s.mp && s.mp.accessToken),
       sales: money(orders.reduce((a, o) => a + o.subtotal, 0)),
-      commissionDue: money(orders.reduce((a, o) => a + o.commissionAmount, 0)) };
+      commissionReceived: money(received.reduce((a, o) => a + o.commissionAmount, 0)),
+      commissionDue: money(due.reduce((a, o) => a + o.commissionAmount, 0)) };
   });
-  res.json({ month, rows, totalDue: money(rows.reduce((a, r) => a + r.commissionDue, 0)) });
+  res.json({ month, rows,
+    totalDue: money(rows.reduce((a, r) => a + r.commissionDue, 0)),
+    totalReceived: money(rows.reduce((a, r) => a + r.commissionReceived, 0)) });
 });
 app.post('/api/admin/password', needAdmin, async (req, res) => {
   const { current, next } = req.body || {};
