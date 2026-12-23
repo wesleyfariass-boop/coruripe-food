@@ -14,6 +14,7 @@ const app = require('../app');
 /* Mock da API do Mercado Pago (sem rede real): OAuth, criar Pix, consultar. */
 const mpCalls = [];
 let mpPaymentStatus = 'pending';
+const mpPixStatusById = {}; let mpPixSeq = 999000;
 const mpCardStatusById = {}; let mpCardSeq = 999100;
 const mpMock = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => raw += c); req.on('end', () => {
@@ -37,11 +38,13 @@ const mpMock = http.createServer((req, res) => {
         mpCardStatusById[id] = status;
         return json(201, { id, status, status_detail: status === 'rejected' ? 'cc_rejected_other_reason' : 'accredited' });
       }
-      return json(201, { id: 999001, status: 'pending', point_of_interaction: { transaction_data: {
+      const pixId = ++mpPixSeq; mpPixStatusById[pixId] = 'pending';
+      return json(201, { id: pixId, status: 'pending', point_of_interaction: { transaction_data: {
         qr_code: '000201pix-copia-e-cola-teste', qr_code_base64: 'aGVsbG8=', ticket_url: 'https://mp.exemplo/ticket' } } });
     }
-    if (req.method === 'GET' && req.url === '/v1/payments/999001')
-      return json(200, { id: 999001, status: mpPaymentStatus });
+    const pixGet = req.method === 'GET' && req.url.match(/^\/v1\/payments\/(9990\d\d)$/);
+    if (pixGet) return json(200, { id: Number(pixGet[1]),
+      status: mpPixStatusById[pixGet[1]] || mpPaymentStatus });
     const cardGet = req.method === 'GET' && req.url.match(/^\/v1\/payments\/(9991\d\d)$/);
     if (cardGet) return json(200, { id: Number(cardGet[1]), status: mpCardStatusById[cardGet[1]] || 'in_process' });
     json(404, {});
@@ -131,13 +134,47 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(combo.price, 62); assert.match(combo.description, /21 peças/);
     assert.strictEqual(r.body.items.find((i) => i.name === 'Temaki Salmão Hot Frito').price, 37);
 
-    // pedido SENSHI: Combo 01 em Pindorama (taxa 3) = 65, comissão 0
+    // pagamento SÓ Pix/cartão no app: SENSHI ainda sem MP neste teste não
+    // recebe pedido (nem Pix manual, nem dinheiro, nem cartão na entrega)
+    assert.strictEqual(r.body.store.paymentEnabled, false, 'sem MP: pagamento não liberado');
+    const ordersBeforeBlocked = app.stateForTest().orders.length;
+    for (const payment of ['pix', 'dinheiro', 'cartao', 'boleto']) {
+      r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+        storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+        bairro: 'Pindorama', payment, email: 'cliente@exemplo.com', changeFor: 100,
+        items: [{ id: combo.id, qty: 1 }] }) });
+      assert.strictEqual(r.status, 400, payment + ' recusado sem MP/na entrega');
+      assert.match(r.body.error, payment === 'pix' ? /ainda não liberou pagamento no app/
+        : /só no Pix ou cartão de crédito no app/);
+    }
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeBlocked,
+      'pagamento recusado não cria pedido');
+    // SENSHI conecta o Mercado Pago (como já está no ar) e aí recebe no Pix
+    r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'senshi', password: 'senshi123' }) });
+    assert.strictEqual(r.status, 200);
+    const senshiH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/panel/mp/connect', { headers: senshiH });
+    let cbSenshi = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(new URL(r.body.url).searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cbSenshi.headers.get('location'), /mp=ok/);
+    r = await call('/api/stores');
+    assert.strictEqual(r.body[0].paymentEnabled, true, 'SENSHI conectado: pagamento liberado');
+    // dinheiro/cartão na entrega continuam recusados mesmo conectado
+    for (const payment of ['dinheiro', 'cartao']) {
+      r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+        storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+        bairro: 'Pindorama', payment, changeFor: 100, items: [{ id: combo.id, qty: 1 }] }) });
+      assert.strictEqual(r.status, 400); assert.match(r.body.error, /dinheiro e cartão na entrega não são aceitos/);
+    }
+    // pedido SENSHI no Pix: Combo 01 em Pindorama (taxa 3) = 65, comissão 0
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
       storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
-      bairro: 'Pindorama', payment: 'pix', items: [{ id: combo.id, qty: 1 }] }) });
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com', items: [{ id: combo.id, qty: 1 }] }) });
     assert.strictEqual(r.status, 201, JSON.stringify(r.body));
     assert.strictEqual(r.body.order.total, 65);
     assert.strictEqual(r.body.order.commissionAmount, 0);
+    assert.strictEqual(r.body.order.paymentStatus, 'aguardando_pix');
+    assert.ok(r.body.pix.qrCode, 'Pix gerado no app');
     assert.strictEqual(r.body.storeWhatsapp, '5582991116249');
     const senshiOrder = r.body.order.id;
 
@@ -165,19 +202,38 @@ const mpMock = http.createServer((req, res) => {
       items: [{ id: comboVitrine.id, qty: 2 }] }) });
     assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
 
-    // ADM ativa a loja (dono aceitou): comissão 10% sobre subtotal, taxa 8
+    // ADM ativa a loja (dono aceitou), mas sem Mercado Pago ela NÃO recebe
+    // pedido novo: nem Pix manual, nem dinheiro, nem cartão na entrega
     r = await call('/api/admin/stores/vitrine-teste', { method: 'PATCH', headers: adminH,
       body: JSON.stringify({ pendingOwner: false, open: true }) });
     assert.strictEqual(r.body.pendingOwner, false); assert.strictEqual(r.body.open, true);
-    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-      storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999',
-      address: 'Rua B, 2', bairro: 'Santa Terezinha', payment: 'dinheiro', changeFor: 100,
-      items: [{ id: comboVitrine.id, qty: 2 }] }) });
-    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
-    assert.strictEqual(r.body.order.subtotal, 77.80);
-    assert.strictEqual(r.body.order.total, 85.80);
-    assert.strictEqual(r.body.order.commissionAmount, 7.78);
-    const pizzaOrder = r.body.order.id;
+    assert.strictEqual(r.body.paymentEnabled, false, 'aprovada sem MP: sem pagamento no app');
+    const ordersBeforeVitrine = app.stateForTest().orders.length;
+    for (const payment of ['pix', 'dinheiro', 'cartao']) {
+      r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+        storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999',
+        address: 'Rua B, 2', bairro: 'Santa Terezinha', payment, changeFor: 100,
+        email: 'cliente@exemplo.com', items: [{ id: comboVitrine.id, qty: 2 }] }) });
+      assert.strictEqual(r.status, 400, payment + ' recusado em loja sem MP');
+    }
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeVitrine);
+    // pedido ANTIGO em dinheiro (de antes da regra) continua no histórico:
+    // lista no painel da loja e comissiona como "te deve" (10% de 77,80)
+    const oldCashOrder = { id: 'ped_antigo_dinheiro', number: 900, storeId: 'vitrine-teste',
+      storeName: 'Vitrine Teste', customerName: 'Cliente Antigo', whatsapp: '82999999999',
+      address: 'Rua B, 2', bairro: 'Santa Terezinha', reference: '', payment: 'dinheiro',
+      changeFor: 100, items: [{ id: comboVitrine.id, name: 'Item Vitrine', price: 38.90, qty: 2, note: '' }],
+      subtotal: 77.80, deliveryFee: 8, total: 85.80, commissionPct: 10, commissionAmount: 7.78,
+      status: 'entregue', paymentStatus: 'na_entrega', createdAt: new Date().toISOString() };
+    app.stateForTest().orders.push(oldCashOrder);
+    const pizzaOrder = oldCashOrder.id;
+    r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'vitrine-teste', password: 'vitrine123' }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/panel/orders', { headers: { Authorization: 'Bearer ' + r.body.token } });
+    const listedOld = r.body.find((o) => o.id === pizzaOrder);
+    assert.ok(listedOld, 'pedido antigo em dinheiro lista no painel');
+    assert.deepStrictEqual([listedOld.payment, listedOld.changeFor, listedOld.paymentStatus, listedOld.total],
+      ['dinheiro', 100, 'na_entrega', 85.80]);
 
     // painel da loja: login, vê só os pedidos dela, aceita e avança etapa
     r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'senshi', password: 'senshi123' }) });
@@ -258,18 +314,30 @@ const mpMock = http.createServer((req, res) => {
     r = await call('/api/panel/store/open', { method: 'PATCH', headers: ownerH,
       body: JSON.stringify({ open: true }) });
     assert.strictEqual(r.status, 403, 'dono não se ativa sozinho');
-    // Wesley aprova no ADM -> recebe pedido com comissão 10%
+    // Wesley aprova no ADM, mas sem conectar o MP ainda NÃO recebe pedido
     r = await call('/api/admin/stores/lanchonete-nova', { method: 'PATCH', headers: adminH,
       body: JSON.stringify({ pendingOwner: false, open: true }) });
     assert.strictEqual(r.body.pendingOwner, false); assert.strictEqual(r.body.open, true);
+    assert.strictEqual(r.body.paymentEnabled, false);
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
       storeId: 'lanchonete-nova', customerName: 'Teste', whatsapp: '82999999999',
-      address: 'Rua E, 5', bairro: 'Pindorama', payment: 'dinheiro',
+      address: 'Rua E, 5', bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: xburguer, qty: 2 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /ainda não liberou pagamento no app/);
+    // dono conecta o Mercado Pago no painel -> libera Pix/cartão no app
+    r = await call('/api/panel/mp/connect', { headers: ownerH });
+    let cbOwner = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(new URL(r.body.url).searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cbOwner.headers.get('location'), /mp=ok/);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'lanchonete-nova', customerName: 'Teste', whatsapp: '82999999999',
+      address: 'Rua E, 5', bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
       items: [{ id: xburguer, qty: 2 }] }) });
     assert.strictEqual(r.status, 201, JSON.stringify(r.body));
     assert.strictEqual(r.body.order.subtotal, 50);
     assert.strictEqual(r.body.order.total, 53);
     assert.strictEqual(r.body.order.commissionAmount, 5, 'comissão 10% do cadastro público');
+    assert.strictEqual(r.body.order.paymentStatus, 'aguardando_pix');
 
     // ---------- horário de funcionamento (fluxo completo) ----------
     const maceioNow = (() => { const p = new Intl.DateTimeFormat('en-GB',
@@ -296,9 +364,14 @@ const mpMock = http.createServer((req, res) => {
     r = await call('/api/panel/items', { method: 'POST', headers: horaH,
       body: JSON.stringify({ name: 'Item Horario', price: 20, category: 'Lanches' }) });
     const itemHorario = r.body.id;
+    // conecta o MP aguardando aprovação (senão nenhum pedido entra)
+    r = await call('/api/panel/mp/connect', { headers: horaH });
+    let cbHora = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(new URL(r.body.url).searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cbHora.headers.get('location'), /mp=ok/);
     const pedidoHorario = () => call('/api/orders', { method: 'POST', body: JSON.stringify({
       storeId: 'horario-teste', customerName: 'Teste', whatsapp: '82999999999',
-      address: 'Rua H, 8', bairro: 'Pindorama', payment: 'dinheiro',
+      address: 'Rua H, 8', bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
       items: [{ id: itemHorario, qty: 1 }] }) });
     // dono ajusta o horário aguardando aprovação; inválido é recusado
     r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
@@ -401,7 +474,9 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body.pix.qrCode, '000201pix-copia-e-cola-teste');
     assert.ok(!JSON.stringify(r.body.order).includes('copia-e-cola'), 'QR dentro do pedido do painel');
     const mpOrder = r.body.order.id;
-    const create = mpCalls.find((c) => c.method === 'POST' && c.url === '/v1/payments');
+    const mpPixPaymentId = r.body.order.mp.paymentId;
+    const create = mpCalls.find((c) => c.method === 'POST' && c.url === '/v1/payments'
+      && JSON.parse(c.body).external_reference === mpOrder);
     const sent = JSON.parse(create.body);
     assert.strictEqual(create.auth, 'Bearer token-da-loja', 'pagamento com token da loja');
     assert.ok(create.idem, 'X-Idempotency-Key presente');
@@ -418,13 +493,13 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body.pix.qrCode, '000201pix-copia-e-cola-teste');
 
     // webhook com assinatura errada é recusado; com a certa + aprovado, marca pago
-    const hook = (sig) => call('/api/mp/webhook?data.id=999001&type=payment', { method: 'POST',
+    const hook = (sig) => call('/api/mp/webhook?data.id=' + mpPixPaymentId + '&type=payment', { method: 'POST',
       headers: { 'x-signature': sig, 'x-request-id': 'req-1' },
-      body: JSON.stringify({ type: 'payment', data: { id: '999001' } }) });
-    mpPaymentStatus = 'approved';
+      body: JSON.stringify({ type: 'payment', data: { id: mpPixPaymentId } }) });
+    mpPixStatusById[mpPixPaymentId] = 'approved';
     r = await hook('ts=1700000000,v1=' + '0'.repeat(64));
     assert.strictEqual(r.status, 401);
-    const manifest = 'id:999001;request-id:req-1;ts:1700000000;';
+    const manifest = 'id:' + mpPixPaymentId + ';request-id:req-1;ts:1700000000;';
     const v1 = crypto.createHmac('sha256', 'webhook-teste').update(manifest).digest('hex');
     r = await hook('ts=1700000000,v1=' + v1);
     assert.strictEqual(r.status, 200); assert.strictEqual(r.body.paymentStatus, 'pago');
@@ -441,15 +516,25 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body[0].paymentStatus, 'pago');
     assert.ok(!JSON.stringify(r.body).includes('copia-e-cola'));
 
-    // loja NÃO conectada: Pix manual antigo, sem chamar o Mercado Pago
+    // loja NÃO conectada não recebe pedido em método nenhum, sem chamar o MP
     const paymentsBefore = mpCalls.filter((c) => c.url === '/v1/payments').length;
-    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-      storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua D, 4',
-      bairro: 'Pindorama', payment: 'pix', items: [{ id: comboVitrine.id, qty: 1 }] }) });
-    assert.strictEqual(r.status, 201);
-    assert.strictEqual(r.body.order.paymentStatus, 'na_entrega');
-    assert.strictEqual(r.body.pix, null);
+    const ordersBeforeSemMp = app.stateForTest().orders.length;
+    for (const payment of ['pix', 'dinheiro', 'cartao']) {
+      r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+        storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua D, 4',
+        bairro: 'Pindorama', payment, email: 'cliente@exemplo.com', changeFor: 100,
+        items: [{ id: comboVitrine.id, qty: 1 }] }) });
+      assert.strictEqual(r.status, 400, payment + ' recusado sem MP');
+      assert.match(r.body.error, payment === 'pix' ? /ainda não liberou pagamento no app/
+        : /só no Pix ou cartão de crédito no app/);
+    }
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeSemMp, 'sem MP não cria pedido');
     assert.strictEqual(mpCalls.filter((c) => c.url === '/v1/payments').length, paymentsBefore);
+    // e o pedido antigo em dinheiro segue comissionando como "te deve"
+    r = await call('/api/admin/commission', { headers: adminH });
+    const vitrineRow = r.body.rows.find((x) => x.storeId === 'vitrine-teste');
+    assert.deepStrictEqual([vitrineRow.orders, vitrineRow.sales, vitrineRow.commissionReceived, vitrineRow.commissionDue],
+      [1, 77.80, 0, 7.78], 'histórico antigo em dinheiro intacto na comissão');
 
     // ---------- cartão de crédito no app (Brick + split) ----------
     const cardBody = (storeId, itemId, token) => ({ storeId, customerName: 'Teste',
@@ -462,13 +547,14 @@ const mpMock = http.createServer((req, res) => {
     const mpPub = r.body.find((x) => x.id === 'loja-mp-teste');
     assert.deepStrictEqual([mpPub.mpCardEnabled, mpPub.mpCardPublicKey], [true, 'APP_USR-publica-teste']);
     assert.strictEqual(r.body.find((x) => x.id === 'vitrine-teste').mpCardEnabled, false, 'sem MP: sem cartão no app');
-    assert.strictEqual(r.body.find((x) => x.id === 'senshi').mpCardEnabled, false, 'SENSHI ainda não conectou neste teste');
+    assert.strictEqual(r.body.find((x) => x.id === 'senshi').mpCardEnabled, true, 'SENSHI conectado: cartão liberado');
+    assert.strictEqual(r.body.find((x) => x.id === 'vitrine-teste').paymentEnabled, false);
     r = await call('/api/panel/mp/status', { headers: mpStoreH });
     assert.strictEqual(r.body.cardConfigured, true);
     // loja NÃO conectada: cartão no app recusado, sem chamar o MP, sem pedido
     let cardPaymentsBefore = mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length;
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('vitrine-teste', comboVitrine.id, 'token-aprovado')) });
-    assert.strictEqual(r.status, 400); assert.match(r.body.error, /cartão de crédito no app/);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /ainda não liberou pagamento no app/);
     assert.strictEqual(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length, cardPaymentsBefore);
     // sem token do Brick: recusado antes de criar pedido
     const semToken = cardBody('loja-mp-teste', mpItem, '');
@@ -548,6 +634,6 @@ const mpMock = http.createServer((req, res) => {
     assert.ok(!('application_fee' in senshiCardSent), 'SENSHI sem application_fee no cartão');
     assert.strictEqual(senshiCardSent.transaction_amount, 65);
 
-    console.log('OK — todos os testes passaram (pedido, taxa, comissão, horário, painel, ADM, Mercado Pago split Pix+cartão).');
+    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
