@@ -3,7 +3,8 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_admin_token') || '';
-let stores = [], currentTab = 'lojas';
+let stores = [], currentTab = 'lojas', adminOrders = [];
+function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
 const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
 async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
@@ -142,6 +143,7 @@ async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
 
 async function viewPedidos(){
   const orders=await api('/api/panel/orders');
+  adminOrders=orders;
   $('view').innerHTML='<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
@@ -151,6 +153,7 @@ async function viewPedidos(){
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
+    <div class="row"><button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
 async function viewComissao(){

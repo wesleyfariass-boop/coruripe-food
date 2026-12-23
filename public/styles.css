@@ -60,3 +60,40 @@ th{color:var(--muted)}
 a{color:var(--gold2)}
 .switch{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:15px;color:var(--text)}
 .switch input{width:auto;transform:scale(1.4)}
+
+/* Alerta de pedido novo (painel da loja) */
+.alert-off{border-color:var(--red)!important;background:#2a1214!important}
+.alert-on{border-color:var(--green)!important}
+.neworder{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;z-index:60;align-items:center;justify-content:center;padding:18px}
+.neworder.open{display:flex}
+.neworder .box{background:var(--card);border:2px solid var(--gold);border-radius:24px;padding:24px 20px;width:100%;max-width:440px;max-height:92vh;overflow-y:auto;text-align:center;animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse{from{box-shadow:0 0 0 0 rgba(217,164,65,.0)}to{box-shadow:0 0 34px 6px rgba(217,164,65,.55)}}
+.neworder .bell{font-size:56px;line-height:1}
+.neworder h2{margin:8px 0 4px;font-size:28px}
+.neworder .num{font-size:20px;font-weight:800;color:var(--gold2)}
+.neworder .items{text-align:left;margin:14px 0;font-size:16px}
+.neworder .total{font-size:24px;font-weight:800;margin:10px 0}
+
+/* Comanda imprimível: escondida na tela, só ela sai na impressão */
+#comanda-print{display:none}
+@media print{
+  @page{size:80mm auto;margin:4mm}
+  body{background:#fff!important;padding:0!important;max-width:none!important}
+  body>*{display:none!important}
+  #comanda-print{display:block!important;width:72mm;margin:0 auto;color:#000;
+    font-family:'Courier New',ui-monospace,monospace;font-size:14px;line-height:1.45}
+  #comanda-print .cmd-store{font-size:20px;font-weight:800;text-align:center;text-transform:uppercase}
+  #comanda-print .cmd-sub{text-align:center;font-size:12px}
+  #comanda-print .cmd-num{font-size:34px;font-weight:800;text-align:center;margin:8px 0 2px}
+  #comanda-print .cmd-center{text-align:center}
+  #comanda-print .cmd-stamp{border:3px solid #000;text-align:center;font-size:22px;
+    font-weight:800;padding:4px;margin:10px 0;letter-spacing:1px}
+  #comanda-print .cmd-wait{font-size:16px}
+  #comanda-print .cmd-retirada{font-size:18px;font-weight:800;text-align:center;margin:6px 0}
+  #comanda-print .cmd-sep{border-top:2px dashed #000;margin:10px 0}
+  #comanda-print .cmd-line{display:flex;justify-content:space-between;gap:10px}
+  #comanda-print .cmd-line span:first-child{flex:1}
+  #comanda-print .cmd-note{padding-left:18px;font-size:13px}
+  #comanda-print .cmd-total{font-size:20px;font-weight:800;margin-top:6px}
+  #comanda-print .cmd-foot{text-align:center;margin-top:14px;font-size:12px}
+}
