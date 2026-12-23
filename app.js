@@ -16,6 +16,9 @@
  *   MP_CLIENT_ID / MP_CLIENT_SECRET / MP_WEBHOOK_SECRET
  *                   App marketplace no Mercado Pago Developers (split 1:1).
  *                   Sem elas, o Pix continua manual (chave da loja).
+ *   MP_PUBLIC_KEY   Public Key de produção da aplicação: o Brick tokeniza
+ *                   o cartão no navegador do cliente. Sem ela, cartão de
+ *                   crédito no app fica desativado (Pix não muda).
  *   PORT            Porta local (padrão 3000).
  *
  * Estado inteiro num documento JSON (tabela cf_state, 1 linha): lojas,
@@ -218,10 +221,17 @@ const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
     mpConnected: !!(mpConn && mpConn.accessToken),
-    mpConnectedAt: (mpConn && mpConn.connectedAt) || null }; };
-/* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido). */
+    mpConnectedAt: (mpConn && mpConn.connectedAt) || null,
+    /* Cartão no app: só loja conectada + public key da aplicação.
+       A public key é pública (vai no navegador pro Brick tokenizar);
+       token da loja continua nunca saindo daqui. */
+    mpCardEnabled: !!(mpConn && mpConn.accessToken && mp.cardConfigured()),
+    mpCardPublicKey: (mpConn && mpConn.accessToken && mp.cardConfigured()) ? mp.publicKey() : '' }; };
+/* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido)
+   e sem token/CPF do cartão (nunca são salvos). */
 const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
-  applicationFee: o.mp.applicationFee } } : o;
+  method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
+  installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : o;
 const findStore = (id) => state.stores.find((s) => s.id === id);
 
 // ---------- Mercado Pago (split 1:1) ----------
@@ -260,7 +270,9 @@ function mpApplyPaymentStatus(order, status) {
   if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString(); }
   else if (['rejected', 'cancelled'].includes(status)) order.paymentStatus = 'pagamento_recusado';
   else if (['refunded', 'charged_back'].includes(status)) order.paymentStatus = 'estornado';
-  else if (order.paymentStatus !== 'pago') order.paymentStatus = 'aguardando_pix';
+  else if (order.paymentStatus !== 'pago')
+    order.paymentStatus = (order.mp.method === 'card' || order.payment === 'cartao_credito')
+      ? 'aguardando_cartao' : 'aguardando_pix';
 }
 async function mpRefreshOrder(order) {
   const store = findStore(order.storeId);
@@ -340,7 +352,7 @@ app.post('/api/orders', async (req, res) => {
       ? ' — abre às ' + store.opensAt : '') });
   if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
   if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
-  if (!['pix', 'dinheiro', 'cartao'].includes(b.payment)) return res.status(400).json({ error: 'forma de pagamento inválida' });
+  if (!['pix', 'dinheiro', 'cartao', 'cartao_credito'].includes(b.payment)) return res.status(400).json({ error: 'forma de pagamento inválida' });
   if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'carrinho vazio' });
   const lines = [];
   for (const it of b.items) {
@@ -349,10 +361,35 @@ app.post('/api/orders', async (req, res) => {
     if (!item || !item.available) return res.status(400).json({ error: 'item indisponível: ' + (it.id || '') });
     lines.push({ id: item.id, name: item.name, price: item.price, qty, note: String(it.note || '').slice(0, 200) });
   }
-  const useMp = b.payment === 'pix' && store.mp && store.mp.accessToken && mp.configured();
-  const payerEmail = String(b.email || '').trim().slice(0, 120);
-  if (useMp && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payerEmail))
-    return res.status(400).json({ error: 'informe seu e-mail pra pagar o Pix no app' });
+  const storeConnected = !!(store.mp && store.mp.accessToken && mp.configured());
+  const useMp = b.payment === 'pix' && storeConnected;
+  const useCard = b.payment === 'cartao_credito';
+  /* Cartão no app SÓ com split: loja conectada + public key do Brick.
+     Sem isso não cria pedido — comissão nunca depende de cobrar depois. */
+  if (useCard && !(storeConnected && mp.cardConfigured()))
+    return res.status(400).json({ error: 'cartão de crédito no app ainda não está liberado nesta loja — paga no Pix ou na entrega' });
+  const card = (b.card && typeof b.card === 'object') ? b.card : {};
+  const payerEmail = String((useCard && card.payer && card.payer.email) || b.email || '').trim().slice(0, 120);
+  if ((useMp || useCard) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payerEmail))
+    return res.status(400).json({ error: useCard ? 'informe seu e-mail pra pagar no cartão' : 'informe seu e-mail pra pagar o Pix no app' });
+  let cardData = null;
+  if (useCard) {
+    const token = String(card.token || '').trim();
+    const paymentMethodId = String(card.payment_method_id || '').trim().slice(0, 40);
+    const issuerId = String(card.issuer_id || '').trim().slice(0, 20);
+    const ident = (card.payer && card.payer.identification) || {};
+    const identType = String(ident.type || '').trim().toUpperCase();
+    const identNumber = String(ident.number || '').replace(/\D/g, '');
+    if (!token || token.length > 200 || !/^[a-z0-9_]+$/i.test(paymentMethodId))
+      return res.status(400).json({ error: 'dados do cartão incompletos — confere e tenta de novo' });
+    if (issuerId && !/^\d+$/.test(issuerId))
+      return res.status(400).json({ error: 'dados do cartão incompletos — confere e tenta de novo' });
+    if (identType && !((identType === 'CPF' && identNumber.length === 11)
+      || (identType === 'CNPJ' && identNumber.length === 14)))
+      return res.status(400).json({ error: 'CPF/CNPJ do cartão inválido' });
+    cardData = { token, paymentMethodId, issuerId: issuerId || null,
+      identification: identType ? { type: identType, number: identNumber } : null };
+  }
   const subtotal = money(lines.reduce((a, l) => a + l.price * l.qty, 0));
   const deliveryFee = BAIRROS[b.bairro];
   const order = {
@@ -363,30 +400,55 @@ app.post('/api/orders', async (req, res) => {
     items: lines, subtotal, deliveryFee, total: money(subtotal + deliveryFee),
     commissionPct: store.commissionPct, commissionAmount: money(subtotal * store.commissionPct / 100),
     status: 'recebido', createdAt: new Date().toISOString(),
-    paymentStatus: useMp ? 'aguardando_pix' : 'na_entrega',
+    paymentStatus: useMp ? 'aguardando_pix' : useCard ? 'aguardando_cartao' : 'na_entrega',
   };
   state.orders.push(order);
-  if (useMp) {
+  if (useMp || useCard) {
     try {
       const token = await mpSellerToken(store);
-      const pay = await mp.createPixPayment({ sellerToken: token, amount: order.total,
-        applicationFee: order.commissionAmount,
-        description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
-        externalReference: order.id, payerEmail });
-      order.mp = { paymentId: pay.paymentId, status: pay.status,
-        applicationFee: order.commissionAmount, qrCode: pay.qrCode,
-        qrCodeBase64: pay.qrCodeBase64, ticketUrl: pay.ticketUrl };
-      mpApplyPaymentStatus(order, pay.status);
+      if (useMp) {
+        const pay = await mp.createPixPayment({ sellerToken: token, amount: order.total,
+          applicationFee: order.commissionAmount,
+          description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
+          externalReference: order.id, payerEmail });
+        order.mp = { paymentId: pay.paymentId, status: pay.status, method: 'pix',
+          applicationFee: order.commissionAmount, qrCode: pay.qrCode,
+          qrCodeBase64: pay.qrCodeBase64, ticketUrl: pay.ticketUrl };
+        mpApplyPaymentStatus(order, pay.status);
+      } else {
+        const pay = await mp.createCardPayment({ sellerToken: token, amount: order.total,
+          applicationFee: order.commissionAmount,
+          description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
+          externalReference: order.id, payerEmail, cardToken: cardData.token,
+          paymentMethodId: cardData.paymentMethodId, issuerId: cardData.issuerId,
+          identification: cardData.identification });
+        order.mp = { paymentId: pay.paymentId, status: pay.status, method: 'card',
+          paymentMethodId: cardData.paymentMethodId, installments: 1,
+          applicationFee: order.commissionAmount };
+        mpApplyPaymentStatus(order, pay.status);
+        /* Recusado na hora: não vira pedido pra loja nem comissão a cobrar.
+           Cliente tenta outro cartão/Pix com o carrinho intacto. */
+        if (order.paymentStatus === 'pagamento_recusado') {
+          state.orders = state.orders.filter((o) => o.id !== order.id);
+          await save();
+          return res.status(402).json({ paymentStatus: 'pagamento_recusado',
+            error: 'Cartão recusado. Confere os dados ou tenta outro cartão, Pix ou pagar na entrega.' });
+        }
+      }
     } catch (e) {
       state.orders = state.orders.filter((o) => o.id !== order.id);
-      return res.status(502).json({ error: 'não consegui gerar o Pix agora, tenta de novo ou paga na entrega' });
+      return res.status(502).json({ error: useCard
+        ? 'não consegui processar o cartão agora, tenta de novo ou paga no Pix/na entrega'
+        : 'não consegui gerar o Pix agora, tenta de novo ou paga na entrega' });
     }
   }
   await save();
   res.status(201).json({ order: panelOrder(order), storeWhatsapp: store.whatsapp,
-    storePixKey: useMp ? '' : store.pixKey,
-    pix: order.mp ? { qrCode: order.mp.qrCode, qrCodeBase64: order.mp.qrCodeBase64,
-      ticketUrl: order.mp.ticketUrl, paymentStatus: order.paymentStatus } : null });
+    storePixKey: (useMp || useCard) ? '' : store.pixKey,
+    pix: order.mp && order.mp.method === 'pix' ? { qrCode: order.mp.qrCode, qrCodeBase64: order.mp.qrCodeBase64,
+      ticketUrl: order.mp.ticketUrl, paymentStatus: order.paymentStatus } : null,
+    card: order.mp && order.mp.method === 'card' ? { status: order.mp.status,
+      paymentStatus: order.paymentStatus, installments: 1 } : null });
 });
 app.get('/api/orders/:id', (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
@@ -394,17 +456,19 @@ app.get('/api/orders/:id', (req, res) => {
   res.json({ id: o.id, number: o.number, storeName: o.storeName, status: o.status,
     paymentStatus: o.paymentStatus || 'na_entrega', total: o.total, createdAt: o.createdAt });
 });
-/* Polling do Pix: confere no Mercado Pago e devolve QR + status. */
+/* Polling do pagamento no app (Pix/cartão): confere no Mercado Pago e
+   devolve status (+ QR quando Pix). Webhook faz o mesmo caminho. */
 app.get('/api/orders/:id/payment', async (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
-  if (o.mp && o.paymentStatus === 'aguardando_pix') {
+  if (o.mp && ['aguardando_pix', 'aguardando_cartao'].includes(o.paymentStatus)) {
     try { await mpRefreshOrder(o); } catch (e) { /* tenta no próximo polling */ }
   }
   res.json({ id: o.id, number: o.number, total: o.total,
-    paymentStatus: o.paymentStatus || 'na_entrega',
-    pix: o.mp ? { qrCode: o.mp.qrCode, qrCodeBase64: o.mp.qrCodeBase64,
-      ticketUrl: o.mp.ticketUrl, status: o.mp.status } : null });
+    payment: o.payment, paymentStatus: o.paymentStatus || 'na_entrega',
+    pix: o.mp && o.mp.method !== 'card' ? { qrCode: o.mp.qrCode, qrCodeBase64: o.mp.qrCodeBase64,
+      ticketUrl: o.mp.ticketUrl, status: o.mp.status } : null,
+    card: o.mp && o.mp.method === 'card' ? { status: o.mp.status, installments: 1 } : null });
 });
 /* Webhook do Mercado Pago (tópico payment): valida a assinatura e confirma
    o status na API — o corpo da notificação nunca é a verdade. */
@@ -547,6 +611,7 @@ app.get('/api/panel/mp/status', needStoreOrAdmin, (req, res) => {
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   res.json({ configured: mp.configured(), connected: !!(s.mp && s.mp.accessToken),
+    cardConfigured: mp.cardConfigured(),
     connectedAt: (s.mp && s.mp.connectedAt) || null, commissionPct: s.commissionPct });
 });
 app.get('/api/panel/mp/connect', needStoreOrAdmin, (req, res) => {
@@ -667,7 +732,8 @@ app.get('/api/admin/commission', needAdmin, (req, res) => {
     : new Date().toISOString().slice(0, 7);
   const rows = state.stores.map((s) => {
     const orders = state.orders.filter((o) => o.storeId === s.id
-      && o.createdAt.startsWith(month) && o.status !== 'recusado');
+      && o.createdAt.startsWith(month) && o.status !== 'recusado'
+      && !['pagamento_recusado', 'estornado'].includes(o.paymentStatus));
     const received = orders.filter((o) => o.mp && o.paymentStatus === 'pago');
     const due = orders.filter((o) => !(o.mp && o.paymentStatus === 'pago'));
     return { storeId: s.id, storeName: s.name, isExample: s.isExample, pendingOwner: !!s.pendingOwner,
