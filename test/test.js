@@ -5,6 +5,7 @@ process.env.ADMIN_PASSWORD = 'teste123';
 process.env.MP_CLIENT_ID = 'app-teste';
 process.env.MP_CLIENT_SECRET = 'segredo-teste';
 process.env.MP_WEBHOOK_SECRET = 'webhook-teste';
+process.env.MP_PUBLIC_KEY = 'APP_USR-publica-teste';
 const assert = require('assert');
 const crypto = require('crypto');
 const http = require('http');
@@ -13,6 +14,7 @@ const app = require('../app');
 /* Mock da API do Mercado Pago (sem rede real): OAuth, criar Pix, consultar. */
 const mpCalls = [];
 let mpPaymentStatus = 'pending';
+const mpCardStatusById = {}; let mpCardSeq = 999100;
 const mpMock = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => raw += c); req.on('end', () => {
     const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -27,11 +29,21 @@ const mpMock = http.createServer((req, res) => {
         scope: 'offline_access payments write' });
     }
     if (req.method === 'POST' && req.url === '/v1/payments') {
+      const sentBody = JSON.parse(raw || '{}');
+      if (sentBody.payment_method_id !== 'pix') { // cartão: token decide o status
+        const id = ++mpCardSeq;
+        const status = sentBody.token === 'token-aprovado' ? 'approved'
+          : sentBody.token === 'token-recusado' ? 'rejected' : 'in_process';
+        mpCardStatusById[id] = status;
+        return json(201, { id, status, status_detail: status === 'rejected' ? 'cc_rejected_other_reason' : 'accredited' });
+      }
       return json(201, { id: 999001, status: 'pending', point_of_interaction: { transaction_data: {
         qr_code: '000201pix-copia-e-cola-teste', qr_code_base64: 'aGVsbG8=', ticket_url: 'https://mp.exemplo/ticket' } } });
     }
     if (req.method === 'GET' && req.url === '/v1/payments/999001')
       return json(200, { id: 999001, status: mpPaymentStatus });
+    const cardGet = req.method === 'GET' && req.url.match(/^\/v1\/payments\/(9991\d\d)$/);
+    if (cardGet) return json(200, { id: Number(cardGet[1]), status: mpCardStatusById[cardGet[1]] || 'in_process' });
     json(404, {});
   });
 });
@@ -439,6 +451,103 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body.pix, null);
     assert.strictEqual(mpCalls.filter((c) => c.url === '/v1/payments').length, paymentsBefore);
 
-    console.log('OK — todos os testes passaram (pedido, taxa, comissão, horário, painel, ADM, Mercado Pago split).');
+    // ---------- cartão de crédito no app (Brick + split) ----------
+    const cardBody = (storeId, itemId, token) => ({ storeId, customerName: 'Teste',
+      whatsapp: '82999999999', address: 'Rua F, 6', bairro: 'Pindorama',
+      payment: 'cartao_credito', items: [{ id: itemId, qty: 1 }],
+      card: { token, payment_method_id: 'visa', issuer_id: '310', installments: 12,
+        payer: { email: 'cliente@exemplo.com', identification: { type: 'CPF', number: '12345678909' } } } });
+    // loja conectada expõe cartão + public key da aplicação (nunca o token)
+    r = await call('/api/stores');
+    const mpPub = r.body.find((x) => x.id === 'loja-mp-teste');
+    assert.deepStrictEqual([mpPub.mpCardEnabled, mpPub.mpCardPublicKey], [true, 'APP_USR-publica-teste']);
+    assert.strictEqual(r.body.find((x) => x.id === 'vitrine-teste').mpCardEnabled, false, 'sem MP: sem cartão no app');
+    assert.strictEqual(r.body.find((x) => x.id === 'senshi').mpCardEnabled, false, 'SENSHI ainda não conectou neste teste');
+    r = await call('/api/panel/mp/status', { headers: mpStoreH });
+    assert.strictEqual(r.body.cardConfigured, true);
+    // loja NÃO conectada: cartão no app recusado, sem chamar o MP, sem pedido
+    let cardPaymentsBefore = mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length;
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('vitrine-teste', comboVitrine.id, 'token-aprovado')) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /cartão de crédito no app/);
+    assert.strictEqual(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length, cardPaymentsBefore);
+    // sem token do Brick: recusado antes de criar pedido
+    const semToken = cardBody('loja-mp-teste', mpItem, '');
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(semToken) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /cartão incompletos/);
+    // aprovado: 1x forçado, fee 5, token da loja, CPF só pro MP (não salva)
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('loja-mp-teste', mpItem, 'token-aprovado')) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.order.payment, 'cartao_credito');
+    assert.strictEqual(r.body.order.paymentStatus, 'pago');
+    assert.deepStrictEqual([r.body.card.status, r.body.card.installments], ['approved', 1]);
+    assert.strictEqual(r.body.pix, null);
+    assert.ok(!JSON.stringify(r.body).includes('12345678909'), 'CPF não volta nem fica no pedido');
+    assert.ok(!JSON.stringify(r.body).includes('token-aprovado'), 'token do cartão não fica no pedido');
+    const cardCreate = mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').pop();
+    const cardSent = JSON.parse(cardCreate.body);
+    assert.strictEqual(cardCreate.auth, 'Bearer token-da-loja');
+    assert.deepStrictEqual([cardSent.transaction_amount, cardSent.application_fee,
+      cardSent.installments, cardSent.payment_method_id, cardSent.issuer_id, cardSent.token],
+      [53, 5, 1, 'visa', '310', 'token-aprovado'], 'split do cartão igual ao Pix, 1x');
+    assert.strictEqual(cardSent.payer.identification.number, '12345678909');
+    assert.match(cardSent.notification_url, /\/api\/mp\/webhook$/);
+    // comissão do cartão já caiu junto com a do Pix (5 + 5)
+    r = await call('/api/admin/commission', { headers: adminH });
+    const cardRow = r.body.rows.find((x) => x.storeId === 'loja-mp-teste');
+    assert.deepStrictEqual([cardRow.commissionReceived, cardRow.commissionDue], [10, 0]);
+    // recusado na hora: 402, não vira pedido pra loja nem comissão
+    r = await call('/api/panel/orders', { headers: mpStoreH });
+    const ordersBeforeReject = r.body.length;
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('loja-mp-teste', mpItem, 'token-recusado')) });
+    assert.strictEqual(r.status, 402); assert.match(r.body.error, /Cartão recusado/);
+    assert.strictEqual(r.body.paymentStatus, 'pagamento_recusado');
+    r = await call('/api/panel/orders', { headers: mpStoreH });
+    assert.strictEqual(r.body.length, ordersBeforeReject, 'recusado não cai no painel');
+    r = await call('/api/admin/commission', { headers: adminH });
+    assert.strictEqual(r.body.rows.find((x) => x.storeId === 'loja-mp-teste').commissionReceived, 10);
+    // pendente: pedido aguardando cartão, polling, webhook recusando depois
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('loja-mp-teste', mpItem, 'token-pendente')) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.order.paymentStatus, 'aguardando_cartao');
+    const pendingCardOrder = r.body.order.id;
+    const pendingCardPaymentId = r.body.order.mp.paymentId;
+    r = await call('/api/orders/' + pendingCardOrder + '/payment');
+    assert.deepStrictEqual([r.body.paymentStatus, r.body.card.status], ['aguardando_cartao', 'in_process']);
+    mpCardStatusById[pendingCardPaymentId] = 'rejected';
+    const hookCard = (sig) => call('/api/mp/webhook?data.id=' + pendingCardPaymentId + '&type=payment',
+      { method: 'POST', headers: { 'x-signature': sig, 'x-request-id': 'req-2' },
+        body: JSON.stringify({ type: 'payment', data: { id: pendingCardPaymentId } }) });
+    const manifestCard = 'id:' + pendingCardPaymentId + ';request-id:req-2;ts:1700000001;';
+    const v1Card = crypto.createHmac('sha256', 'webhook-teste').update(manifestCard).digest('hex');
+    r = await hookCard('ts=1700000001,v1=' + v1Card);
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.paymentStatus, 'pagamento_recusado');
+    r = await call('/api/admin/commission', { headers: adminH });
+    const afterRejectRow = r.body.rows.find((x) => x.storeId === 'loja-mp-teste');
+    assert.deepStrictEqual([afterRejectRow.commissionReceived, afterRejectRow.commissionDue], [10, 0],
+      'cartão recusado não vira comissão a cobrar');
+    // sem MP_PUBLIC_KEY: cartão some/desativa, Pix continua
+    delete process.env.MP_PUBLIC_KEY;
+    r = await call('/api/stores');
+    assert.deepStrictEqual([r.body.find((x) => x.id === 'loja-mp-teste').mpCardEnabled,
+      r.body.find((x) => x.id === 'loja-mp-teste').mpCardPublicKey], [false, '']);
+    cardPaymentsBefore = mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length;
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('loja-mp-teste', mpItem, 'token-aprovado')) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /ainda não está liberado/);
+    assert.strictEqual(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length, cardPaymentsBefore);
+    process.env.MP_PUBLIC_KEY = 'APP_USR-publica-teste';
+    // SENSHI conectado: cartão aprovado SEM application_fee (0%)
+    r = await call('/api/panel/mp/connect', { headers: storeH });
+    const senshiAuth = new URL(r.body.url);
+    cb = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(senshiAuth.searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cb.headers.get('location'), /mp=ok/);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardBody('senshi', combo.id, 'token-aprovado')) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.total, r.body.order.commissionAmount, r.body.order.paymentStatus], [65, 0, 'pago']);
+    const senshiCardSent = JSON.parse(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').pop().body);
+    assert.ok(!('application_fee' in senshiCardSent), 'SENSHI sem application_fee no cartão');
+    assert.strictEqual(senshiCardSent.transaction_amount, 65);
+
+    console.log('OK — todos os testes passaram (pedido, taxa, comissão, horário, painel, ADM, Mercado Pago split Pix+cartão).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
