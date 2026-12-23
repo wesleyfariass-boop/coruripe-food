@@ -1,0 +1,337 @@
+'use strict';
+/**
+ * Coruripe Food — app de delivery das lojas de Coruripe/Pindorama (AL).
+ * Projeto SEPARADO do sistema do SENSHI e do app de corridas.
+ * Dono: Wesley (Cumpadi). Ele cobra comissão % das lojas; o SENSHI fica
+ * no topo e paga 0%.
+ *
+ * Hospedagem grátis pensada: Vercel Hobby (api/index.js) + Supabase
+ * Postgres grátis via DATABASE_URL. Também roda local/Railway: `node app.js`.
+ * Sem DATABASE_URL usa memória (teste/demonstração; dados não persistem).
+ *
+ * Variáveis de ambiente:
+ *   DATABASE_URL    Postgres (Supabase). Sem ela = memória.
+ *   ADMIN_PASSWORD  Senha inicial do ADM do dono (trocar depois no ADM).
+ *   TOKEN_SECRET    Segredo dos tokens de login.
+ *   PORT            Porta local (padrão 3000).
+ *
+ * Estado inteiro num documento JSON (tabela cf_state, 1 linha): lojas,
+ * cardápios e pedidos de uma cidade pequena cabem folgados e o código
+ * fica simples de manter. Se crescer muito, migrar pra tabelas separadas.
+ */
+const express = require('express');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'coruripe123';
+const TOKEN_SECRET = process.env.TOKEN_SECRET || 'coruripe-food-troque-este-segredo';
+const BAIRROS = { 'Pindorama': 3, 'Botafogo': 7, 'Santa Terezinha': 8, 'Bom Sucesso': 7 };
+const STATUS = ['recebido', 'aceito', 'preparando', 'saiu', 'entregue', 'recusado'];
+
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const uid = (p) => p + '_' + crypto.randomBytes(6).toString('hex');
+const slugify = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || uid('loja');
+const money = (n) => Math.round(Number(n || 0) * 100) / 100;
+
+// ---------- seed ----------
+function seedState() {
+  let senshiMenu = [];
+  try { senshiMenu = JSON.parse(fs.readFileSync(path.join(__dirname, 'seed-senshi.json'), 'utf8')); } catch (e) { /* sem seed */ }
+  const items = senshiMenu.map((m) => ({
+    id: 'senshi_' + m.id, storeId: 'senshi', name: m.name,
+    description: [m.description, m.units].filter(Boolean).join(' • '),
+    price: money(m.price), category: m.category || 'Cardápio',
+    image: m.image ? '/images/senshi/' + path.basename(m.image) : '',
+    available: m.available !== false, sort: m.sort_order || 99,
+  }));
+  const exemplo = (id, name, category, emoji, desc, menu) => ({
+    store: { id, name, category, emoji, description: desc, whatsapp: '', pixKey: '',
+      commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
+      isExample: true, open: true, sort: 10, passwordHash: sha('loja123') },
+    items: menu.map((m, i) => ({ id: id + '_' + i, storeId: id, name: m[0], description: m[2] || '',
+      price: m[1], category: m[3] || 'Cardápio', image: '', available: true, sort: i + 1 })),
+  });
+  const ex = [
+    exemplo('pizzaria-da-praca', 'Pizzaria da Praça', 'Pizza', '🍕', 'Loja de exemplo — troque pelos dados reais no ADM.', [
+      ['Pizza Calabresa Grande', 45, 'Molho, muçarela, calabresa e cebola', 'Pizzas'],
+      ['Pizza Frango com Catupiry Grande', 48, 'Frango desfiado e catupiry', 'Pizzas'],
+      ['Pizza Mussarela Grande', 40, 'Muçarela, tomate e orégano', 'Pizzas'],
+      ['Refrigerante 1L', 10, '', 'Bebidas']]),
+    exemplo('lanche-do-ze', 'Lanche do Zé', 'Lanches', '🍔', 'Loja de exemplo — troque pelos dados reais no ADM.', [
+      ['X-Burger', 18, 'Pão, carne, queijo e salada', 'Lanches'],
+      ['X-Tudo', 25, 'Carne, ovo, bacon, queijo e salada', 'Lanches'],
+      ['Batata Frita', 15, 'Porção média', 'Porções'],
+      ['Suco Natural 400ml', 8, '', 'Bebidas']]),
+    exemplo('acai-pontal', 'Açaí Pontal', 'Açaí', '🫐', 'Loja de exemplo — troque pelos dados reais no ADM.', [
+      ['Açaí 300ml', 15, 'Com banana e granola', 'Açaí'],
+      ['Açaí 500ml', 20, 'Com banana, morango e leite ninho', 'Açaí'],
+      ['Açaí 700ml', 26, 'Completo', 'Açaí']]),
+  ];
+  return {
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD) },
+    stores: [
+      { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
+        description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
+        pixKey: '82 99111-6249', commissionPct: 0, deliveryTime: '40-60 min', rating: 4.9,
+        image: '/images/senshi/logo-senshi.jpg', isExample: false, open: true, sort: 1,
+        passwordHash: sha('senshi123') },
+      ...ex.map((e) => e.store),
+    ],
+    items: [...items, ...ex.flatMap((e) => e.items)],
+    orders: [],
+    orderSeq: 0,
+  };
+}
+
+// ---------- persistência ----------
+let pool = null;
+if (process.env.DATABASE_URL) {
+  const { Pool } = require('pg');
+  pool = new Pool({ connectionString: process.env.DATABASE_URL,
+    ssl: /supabase|neon|railway|render/i.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined });
+}
+let state = null;
+async function initDb() {
+  if (state) return state;
+  if (pool) {
+    await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
+    const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
+    if (rows.length) state = rows[0].data;
+    else { state = seedState(); await save(); }
+  } else state = seedState();
+  return state;
+}
+async function save() {
+  if (!pool) return;
+  await pool.query('INSERT INTO cf_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
+    [JSON.stringify(state)]);
+}
+const ready = async (req, res, next) => { try { await initDb(); next(); } catch (e) { res.status(500).json({ error: 'banco indisponível' }); } };
+app.use('/api', ready);
+
+// ---------- auth ----------
+function makeToken(role, storeId) {
+  const body = Buffer.from(JSON.stringify({ role, storeId: storeId || null, exp: Date.now() + 30 * 864e5 })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
+}
+function auth(req, roles) {
+  const t = (req.headers.authorization || '').replace(/^Bearer /, '');
+  const [body, sig] = t.split('.');
+  if (!body || sig !== crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url')) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    if (p.exp < Date.now() || (roles && !roles.includes(p.role))) return null;
+    return p;
+  } catch (e) { return null; }
+}
+const needAdmin = (req, res, next) => auth(req, ['admin']) ? next() : res.status(401).json({ error: 'login do ADM necessário' });
+const needStoreOrAdmin = (req, res, next) => {
+  const p = auth(req, ['admin', 'store']);
+  if (!p) return res.status(401).json({ error: 'login necessário' });
+  req.auth = p; next();
+};
+const publicStore = (s) => { const { passwordHash, ...rest } = s; return rest; };
+const findStore = (id) => state.stores.find((s) => s.id === id);
+
+// ---------- público ----------
+app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
+app.get('/api/bairros', (req, res) => res.json(BAIRROS));
+app.get('/api/stores', (req, res) => res.json(
+  [...state.stores].sort((a, b) => a.sort - b.sort).map(publicStore)));
+app.get('/api/stores/:id/menu', (req, res) => {
+  const s = findStore(req.params.id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  res.json({ store: publicStore(s),
+    items: state.items.filter((i) => i.storeId === s.id).sort((a, b) => a.sort - b.sort) });
+});
+
+app.post('/api/orders', async (req, res) => {
+  const b = req.body || {};
+  const store = findStore(b.storeId);
+  if (!store) return res.status(404).json({ error: 'loja não encontrada' });
+  if (!store.open) return res.status(400).json({ error: 'loja fechada agora' });
+  if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
+  if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
+  if (!['pix', 'dinheiro', 'cartao'].includes(b.payment)) return res.status(400).json({ error: 'forma de pagamento inválida' });
+  if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'carrinho vazio' });
+  const lines = [];
+  for (const it of b.items) {
+    const item = state.items.find((i) => i.id === it.id && i.storeId === store.id);
+    const qty = Math.max(1, Math.min(50, parseInt(it.qty, 10) || 1));
+    if (!item || !item.available) return res.status(400).json({ error: 'item indisponível: ' + (it.id || '') });
+    lines.push({ id: item.id, name: item.name, price: item.price, qty, note: String(it.note || '').slice(0, 200) });
+  }
+  const subtotal = money(lines.reduce((a, l) => a + l.price * l.qty, 0));
+  const deliveryFee = BAIRROS[b.bairro];
+  const order = {
+    id: uid('ped'), number: ++state.orderSeq, storeId: store.id, storeName: store.name,
+    customerName: String(b.customerName).slice(0, 80), whatsapp: String(b.whatsapp).replace(/\D/g, '').slice(0, 15),
+    address: String(b.address).slice(0, 200), bairro: b.bairro, reference: String(b.reference || '').slice(0, 120),
+    payment: b.payment, changeFor: b.payment === 'dinheiro' ? money(b.changeFor) || null : null,
+    items: lines, subtotal, deliveryFee, total: money(subtotal + deliveryFee),
+    commissionPct: store.commissionPct, commissionAmount: money(subtotal * store.commissionPct / 100),
+    status: 'recebido', createdAt: new Date().toISOString(),
+  };
+  state.orders.push(order);
+  await save();
+  res.status(201).json({ order, storeWhatsapp: store.whatsapp, storePixKey: store.pixKey });
+});
+app.get('/api/orders/:id', (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  res.json({ id: o.id, number: o.number, storeName: o.storeName, status: o.status, total: o.total, createdAt: o.createdAt });
+});
+
+// ---------- login ----------
+app.post('/api/admin/login', (req, res) => {
+  if (sha((req.body || {}).password || '') !== state.settings.adminPasswordHash)
+    return res.status(401).json({ error: 'senha incorreta' });
+  res.json({ token: makeToken('admin') });
+});
+app.post('/api/store/login', (req, res) => {
+  const { storeId, password } = req.body || {};
+  const s = findStore(storeId);
+  if (!s || sha(password || '') !== s.passwordHash) return res.status(401).json({ error: 'loja ou senha incorreta' });
+  res.json({ token: makeToken('store', s.id), store: publicStore(s) });
+});
+
+// ---------- painel da loja / pedidos ----------
+app.get('/api/panel/orders', needStoreOrAdmin, (req, res) => {
+  let orders = [...state.orders].reverse();
+  if (req.auth.role === 'store') orders = orders.filter((o) => o.storeId === req.auth.storeId);
+  else if (req.query.storeId) orders = orders.filter((o) => o.storeId === req.query.storeId);
+  res.json(orders.slice(0, 200));
+});
+app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  if (req.auth.role === 'store' && o.storeId !== req.auth.storeId) return res.status(403).json({ error: 'pedido de outra loja' });
+  if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
+  o.status = req.body.status;
+  await save();
+  res.json(o);
+});
+app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  s.open = !!(req.body || {}).open;
+  await save();
+  res.json(publicStore(s));
+});
+
+// ---------- ADM do dono ----------
+app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map(publicStore)));
+app.post('/api/admin/stores', needAdmin, async (req, res) => {
+  const b = req.body || {};
+  if (!b.name) return res.status(400).json({ error: 'nome da loja é obrigatório' });
+  let id = slugify(b.name);
+  if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
+  const store = { id, name: String(b.name).slice(0, 80), category: b.category || 'Comida',
+    emoji: b.emoji || '🍽️', description: b.description || '',
+    whatsapp: String(b.whatsapp || '').replace(/\D/g, ''), pixKey: b.pixKey || '',
+    commissionPct: Math.max(0, Math.min(50, Number(b.commissionPct) || 0)),
+    deliveryTime: b.deliveryTime || '30-45 min', rating: null, image: b.image || '',
+    isExample: !!b.isExample, open: b.open !== false,
+    sort: Number(b.sort) || 10, passwordHash: sha(b.password || 'loja123') };
+  state.stores.push(store);
+  await save();
+  res.status(201).json(publicStore(store));
+});
+app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
+  const s = findStore(req.params.id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  for (const k of ['name', 'category', 'emoji', 'description', 'pixKey', 'deliveryTime', 'image'])
+    if (b[k] !== undefined) s[k] = String(b[k]).slice(0, 200);
+  if (b.whatsapp !== undefined) s.whatsapp = String(b.whatsapp).replace(/\D/g, '');
+  if (b.commissionPct !== undefined) s.commissionPct = Math.max(0, Math.min(50, Number(b.commissionPct) || 0));
+  if (b.isExample !== undefined) s.isExample = !!b.isExample;
+  if (b.open !== undefined) s.open = !!b.open;
+  if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
+  if (b.password) s.passwordHash = sha(b.password);
+  await save();
+  res.json(publicStore(s));
+});
+app.delete('/api/admin/stores/:id', needAdmin, async (req, res) => {
+  if (req.params.id === 'senshi') return res.status(400).json({ error: 'o SENSHI não pode ser apagado' });
+  state.stores = state.stores.filter((s) => s.id !== req.params.id);
+  state.items = state.items.filter((i) => i.storeId !== req.params.id);
+  await save();
+  res.json({ ok: true });
+});
+app.get('/api/admin/stores/:id/items', needAdmin, (req, res) =>
+  res.json(state.items.filter((i) => i.storeId === req.params.id).sort((a, b) => a.sort - b.sort)));
+app.post('/api/admin/stores/:id/items', needAdmin, async (req, res) => {
+  const s = findStore(req.params.id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  if (!b.name || !(Number(b.price) > 0)) return res.status(400).json({ error: 'nome e preço são obrigatórios' });
+  const item = { id: uid('item'), storeId: s.id, name: String(b.name).slice(0, 100),
+    description: String(b.description || '').slice(0, 250), price: money(b.price),
+    category: b.category || 'Cardápio', image: b.image || '', available: b.available !== false,
+    sort: Number(b.sort) || state.items.filter((i) => i.storeId === s.id).length + 1 };
+  state.items.push(item);
+  await save();
+  res.status(201).json(item);
+});
+app.patch('/api/admin/items/:id', needAdmin, async (req, res) => {
+  const item = state.items.find((i) => i.id === req.params.id);
+  if (!item) return res.status(404).json({ error: 'item não encontrado' });
+  const b = req.body || {};
+  if (b.name !== undefined) item.name = String(b.name).slice(0, 100);
+  if (b.description !== undefined) item.description = String(b.description).slice(0, 250);
+  if (b.category !== undefined) item.category = String(b.category).slice(0, 60);
+  if (b.image !== undefined) item.image = String(b.image).slice(0, 300);
+  if (b.price !== undefined) item.price = money(b.price);
+  if (b.available !== undefined) item.available = !!b.available;
+  if (b.sort !== undefined) item.sort = Number(b.sort) || item.sort;
+  await save();
+  res.json(item);
+});
+app.delete('/api/admin/items/:id', needAdmin, async (req, res) => {
+  state.items = state.items.filter((i) => i.id !== req.params.id);
+  await save();
+  res.json({ ok: true });
+});
+/* Comissão do mês: pedidos não recusados, comissão sobre o subtotal
+   (sem a taxa de entrega). ?month=2026-12 (padrão: mês atual). */
+app.get('/api/admin/commission', needAdmin, (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month
+    : new Date().toISOString().slice(0, 7);
+  const rows = state.stores.map((s) => {
+    const orders = state.orders.filter((o) => o.storeId === s.id
+      && o.createdAt.startsWith(month) && o.status !== 'recusado');
+    return { storeId: s.id, storeName: s.name, isExample: s.isExample,
+      commissionPct: s.commissionPct, orders: orders.length,
+      sales: money(orders.reduce((a, o) => a + o.subtotal, 0)),
+      commissionDue: money(orders.reduce((a, o) => a + o.commissionAmount, 0)) };
+  });
+  res.json({ month, rows, totalDue: money(rows.reduce((a, r) => a + r.commissionDue, 0)) });
+});
+app.post('/api/admin/password', needAdmin, async (req, res) => {
+  const { current, next } = req.body || {};
+  if (sha(current || '') !== state.settings.adminPasswordHash) return res.status(401).json({ error: 'senha atual incorreta' });
+  if (!next || String(next).length < 6) return res.status(400).json({ error: 'nova senha com pelo menos 6 caracteres' });
+  state.settings.adminPasswordHash = sha(next);
+  await save();
+  res.json({ ok: true });
+});
+
+// páginas
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+app.get('/loja', (req, res) => res.sendFile(path.join(__dirname, 'public', 'loja.html')));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+app.initDb = initDb;
+module.exports = app;
+if (require.main === module) {
+  initDb().then(() => app.listen(process.env.PORT || 3000,
+    () => console.log('Coruripe Food em http://localhost:' + (process.env.PORT || 3000))));
+}

@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.22.3","pg":"^8.23.1"},"description":"Coruripe Food — delivery das lojas de Coruripe/Pindorama. O dono cobra comissão das lojas; SENSHI no topo sem comissão.","license":"ISC","name":"coruripe-food","scripts":{"start":"node app.js","test":"node test/test.js"},"version":"1.0.0"}
