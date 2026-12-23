@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADM — Coruripe Food</title><link rel="stylesheet" href="/styles.css"></head>
+<body>
+<header><div class="logo" style="font-size:26px">Coruripe <span>Food</span> ADM</div>
+<div class="sub">Painel do dono — lojas, pedidos e comissão</div></header>
+<div id="login" class="card"><h3>Entrar</h3>
+<label>Senha do ADM</label><input id="pw" type="password">
+<button class="btn" onclick="login()">Entrar</button></div>
+<div id="app" style="display:none">
+  <div class="tabs">
+    <button class="chip on" data-tab="lojas" onclick="tab('lojas')">Lojas</button>
+    <button class="chip" data-tab="pedidos" onclick="tab('pedidos')">Pedidos</button>
+    <button class="chip" data-tab="comissao" onclick="tab('comissao')">Comissão do mês</button>
+    <button class="chip" data-tab="config" onclick="tab('config')">Config</button>
+  </div>
+  <div id="view"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/admin.js"></script>
+</body></html>

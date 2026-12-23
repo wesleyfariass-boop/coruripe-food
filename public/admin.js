@@ -1,0 +1,131 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token = localStorage.getItem('cf_admin_token') || '';
+let stores = [], currentTab = 'lojas';
+const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
+async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'erro');return d;}
+async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
+  token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toast(e.message);}}
+async function show(){$('login').style.display='none';$('app').style.display='block';
+  stores=await api('/api/admin/stores');tab(currentTab);}
+function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toast(e.message));}
+
+async function viewLojas(){
+  stores=await api('/api/admin/stores');
+  $('view').innerHTML=`<div class="card"><h3>➕ Cadastrar loja nova</h3>
+    <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
+    <label>Categoria</label><input id="n_cat" placeholder="Pizza, Lanches, Açaí...">
+    <label>WhatsApp da loja (com DDD)</label><input id="n_whats" inputmode="tel" placeholder="82999999999">
+    <label>Chave Pix da loja</label><input id="n_pix">
+    <label>Comissão % que a loja te paga</label><input id="n_comm" inputmode="decimal" value="10">
+    <label>Senha do painel da loja</label><input id="n_pw" value="loja123">
+    <button class="btn" onclick="createStore()">Cadastrar loja</button>
+    <p class="muted">Depois cadastra o cardápio dela aqui embaixo, em "Cardápio".</p></div>
+    <h2>Lojas (${stores.length})</h2>` + stores.map(s=>`<div class="card">
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
+      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.open?'🟢 aberta':'🔴 fechada'}<br>
+      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}</p>
+      <div class="row">
+        <button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>
+        <button class="btn small ghost" onclick="viewItems('${s.id}')">Cardápio</button>
+        <button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>
+        ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
+      </div><div id="edit-${s.id}"></div></div>`).join('');
+}
+async function createStore(){
+  const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
+    whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
+    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||'loja123'};
+  if(!b.name)return toast('Bota o nome da loja.');
+  try{await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});toast('Loja cadastrada!');viewLojas();}catch(e){toast(e.message);}
+}
+function editStore(id){
+  const s=stores.find(x=>x.id===id);
+  $('edit-'+id).innerHTML=`<label>Nome</label><input id="e_name" value="${esc(s.name)}">
+    <label>Categoria</label><input id="e_cat" value="${esc(s.category)}">
+    <label>Descrição</label><input id="e_desc" value="${esc(s.description||'')}">
+    <label>WhatsApp (com DDD)</label><input id="e_whats" value="${esc(s.whatsapp||'')}">
+    <label>Chave Pix</label><input id="e_pix" value="${esc(s.pixKey||'')}">
+    <label>Comissão %</label><input id="e_comm" value="${s.commissionPct}">
+    <label>Tempo de entrega</label><input id="e_time" value="${esc(s.deliveryTime||'')}">
+    <label>Nova senha da loja (deixa vazio pra manter)</label><input id="e_pw">
+    <label class="switch"><input type="checkbox" id="e_ex" ${s.isExample?'checked':''}> Loja de exemplo</label>
+    <button class="btn" onclick="saveStore('${id}')">Salvar</button>`;
+}
+async function saveStore(id){
+  const b={name:$('e_name').value,category:$('e_cat').value,description:$('e_desc').value,
+    whatsapp:$('e_whats').value,pixKey:$('e_pix').value,commissionPct:parseFloat($('e_comm').value.replace(',','.'))||0,
+    deliveryTime:$('e_time').value,isExample:$('e_ex').checked,password:$('e_pw').value||undefined};
+  try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toast(e.message);}
+}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
+async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
+  await api('/api/admin/stores/'+id,{method:'DELETE'});viewLojas();}
+async function viewItems(storeId){
+  const s=stores.find(x=>x.id===storeId);
+  const items=await api('/api/admin/stores/'+storeId+'/items');
+  $('view').innerHTML=`<button class="back" onclick="viewLojas()">← Lojas</button>
+    <h2>Cardápio — ${esc(s.name)}</h2>
+    <div class="card"><h3>➕ Item novo</h3>
+    <label>Nome</label><input id="i_name"><label>Descrição</label><input id="i_desc">
+    <label>Preço R$</label><input id="i_price" inputmode="decimal">
+    <label>Categoria</label><input id="i_cat" placeholder="Pizzas, Lanches...">
+    <button class="btn" onclick="createItem('${storeId}')">Adicionar item</button></div>
+    ${items.map(i=>`<div class="card"><h3>${esc(i.name)} — ${brl(i.price)}</h3>
+      <p class="muted">${esc(i.category)} • ${esc(i.description||'')} • ${i.available?'disponível':'esgotado'}</p>
+      <div class="row"><button class="btn small ghost" onclick="editItem('${storeId}','${i.id}')">Editar preço</button>
+      <button class="btn small ghost" onclick="toggleItem('${storeId}','${i.id}',${!i.available})">${i.available?'Marcar esgotado':'Voltar'}</button>
+      <button class="btn small red" onclick="deleteItem('${storeId}','${i.id}')">Apagar</button></div>
+      <div id="item-${i.id}"></div></div>`).join('')||'<div class="empty">Cardápio vazio.</div>'}`;
+}
+async function createItem(storeId){
+  const b={name:$('i_name').value.trim(),description:$('i_desc').value.trim(),
+    price:parseFloat($('i_price').value.replace(',','.')),category:$('i_cat').value.trim()||'Cardápio'};
+  if(!b.name||!(b.price>0))return toast('Nome e preço do item.');
+  try{await api('/api/admin/stores/'+storeId+'/items',{method:'POST',body:JSON.stringify(b)});viewItems(storeId);}catch(e){toast(e.message);}
+}
+function editItem(storeId,id){$('item-'+id).innerHTML=`<label>Novo preço R$</label>
+  <input id="p-${id}" inputmode="decimal"><button class="btn small" onclick="saveItem('${storeId}','${id}')">Salvar preço</button>`;}
+async function saveItem(storeId,id){const price=parseFloat($('p-'+id).value.replace(',','.'));
+  if(!(price>0))return toast('Preço inválido.');
+  await api('/api/admin/items/'+id,{method:'PATCH',body:JSON.stringify({price})});viewItems(storeId);}
+async function toggleItem(storeId,id,available){await api('/api/admin/items/'+id,{method:'PATCH',body:JSON.stringify({available})});viewItems(storeId);}
+async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
+  await api('/api/admin/items/'+id,{method:'DELETE'});viewItems(storeId);}
+
+async function viewPedidos(){
+  const orders=await api('/api/panel/orders');
+  $('view').innerHTML='<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
+    <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span></h3>
+    <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
+    ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
+    <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
+  </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
+}
+async function viewComissao(){
+  const month=new Date().toISOString().slice(0,7);
+  const d=await api('/api/admin/commission?month='+month);
+  $('view').innerHTML=`<h2>Comissão de ${month}</h2>
+    <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Te deve</th></tr>
+    ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%</span></td>
+      <td>${r.orders}</td><td>${brl(r.sales)}</td><td><b>${brl(r.commissionDue)}</b></td></tr>`).join('')}
+    <tr><td colspan="3"><b>Total a receber</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
+    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. O SENSHI paga 0%.</p>`;
+}
+function viewConfig(){
+  $('view').innerHTML=`<div class="card"><h3>Trocar senha do ADM</h3>
+    <label>Senha atual</label><input id="c_cur" type="password">
+    <label>Nova senha</label><input id="c_new" type="password">
+    <button class="btn" onclick="changePw()">Trocar</button></div>
+    <div class="card"><h3>Links</h3><p class="muted">
+    Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>
+    Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
+}
+async function changePw(){try{await api('/api/admin/password',{method:'POST',
+  body:JSON.stringify({current:$('c_cur').value,next:$('c_new').value})});toast('Senha trocada!');}catch(e){toast(e.message);}}
+if(token)show().catch(()=>{localStorage.removeItem('cf_admin_token');});

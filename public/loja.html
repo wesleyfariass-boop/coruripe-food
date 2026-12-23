@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel da loja — Coruripe Food</title><link rel="stylesheet" href="/styles.css"></head>
+<body>
+<header><div class="logo" style="font-size:26px">Coruripe <span>Food</span></div>
+<div class="sub">Painel da loja — seus pedidos</div></header>
+<div id="login" class="card"><h3>Entrar</h3>
+<label>Sua loja</label><select id="store"></select>
+<label>Senha da loja</label><input id="pw" type="password">
+<button class="btn" onclick="login()">Entrar</button></div>
+<div id="app" style="display:none">
+  <div class="card"><h3 id="storename"></h3>
+  <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label></div>
+  <h2>Pedidos</h2><div id="orders"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/loja.js"></script>
+</body></html>

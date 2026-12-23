@@ -1,0 +1,129 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
+let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
+let payment = 'pix';
+const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
+async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
+
+async function load() {
+  [stores, bairros] = await Promise.all([api('/api/stores'), api('/api/bairros')]);
+  const cats = ['Todos', ...new Set(stores.map((s) => s.category))];
+  $('chips').innerHTML = cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');
+  renderStores(); renderCartbar();
+}
+function setCat(c) { cat = c; load(); }
+function renderStores() {
+  const q = ($('q').value || '').toLowerCase();
+  const list = stores.filter((s) => (cat === 'Todos' || s.category === cat)
+    && (s.name + s.category + s.description).toLowerCase().includes(q));
+  $('stores').innerHTML = list.length ? list.map((s) => `
+    <div class="store ${s.open ? '' : 'closed'}" onclick="openStore('${s.id}')">
+      ${s.image ? `<img src="${esc(s.image)}" alt="">` : `<div class="emoji">${esc(s.emoji || '🍽️')}</div>`}
+      <div><h3>${esc(s.name)}${s.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</h3>
+      <p>${esc(s.description || s.category)}</p>
+      <div class="meta">${s.rating ? '★ ' + s.rating + ' • ' : ''}🕐 ${esc(s.deliveryTime)}${s.open ? '' : ' • <b>Fechada agora</b>'}</div></div>
+    </div>`).join('') : '<div class="empty">Nenhuma loja encontrada.</div>';
+}
+async function openStore(id) {
+  const d = await api('/api/stores/' + id + '/menu');
+  current = d.store; menuItems = d.items;
+  $('home').style.display = 'none'; $('menu').style.display = 'block'; window.scrollTo(0, 0);
+  renderMenu();
+}
+function back() { $('menu').style.display = 'none'; $('home').style.display = 'block'; current = null; load(); }
+function cartQty(id) { return cart.items[id]?.qty || 0; }
+function renderMenu() {
+  const cats = [...new Set(menuItems.map((i) => i.category))];
+  $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
+    <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
+    <div class="sub">${esc(current.description)} • 🕐 ${esc(current.deliveryTime)}${current.open ? '' : ' • Fechada agora'}</div></header>
+    ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
+      <div class="item ${i.available ? '' : 'closed'}">
+        ${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}
+        <div><h4>${esc(i.name)}</h4><p>${esc(i.description)}</p><div class="price">${brl(i.price)}</div></div>
+        ${!i.available ? '<span class="muted">Esgotado</span>' : cartQty(i.id)
+          ? `<div class="qty"><button onclick="changeQty('${i.id}',-1)">−</button><b>${cartQty(i.id)}</b><button onclick="changeQty('${i.id}',1)">+</button></div>`
+          : `<button class="add" onclick="changeQty('${i.id}',1)">Adicionar</button>`}
+      </div>`).join('')).join('')}`;
+  renderCartbar();
+}
+function changeQty(id, delta) {
+  if (cart.storeId && cart.storeId !== current.id && Object.keys(cart.items).length) {
+    if (!confirm('O carrinho é de outra loja. Esvaziar e começar nesta?')) return;
+    cart = { storeId: current.id, items: {} };
+  }
+  cart.storeId = current.id;
+  const item = menuItems.find((i) => i.id === id);
+  const q = cartQty(id) + delta;
+  if (q <= 0) delete cart.items[id]; else cart.items[id] = { id, name: item.name, price: item.price, qty: q };
+  localStorage.setItem('cf_cart', JSON.stringify(cart));
+  renderMenu();
+}
+function cartTotals() {
+  const lines = Object.values(cart.items);
+  return { lines, count: lines.reduce((a, l) => a + l.qty, 0),
+    subtotal: lines.reduce((a, l) => a + l.price * l.qty, 0) };
+}
+function renderCartbar() {
+  const { count, subtotal } = cartTotals();
+  const bar = $('cartbar');
+  bar.style.display = count ? 'block' : 'none';
+  bar.textContent = `Ver carrinho (${count}) • ${brl(subtotal)}`;
+}
+function setPayment(p) { payment = p; openCheckout(true); }
+function openCheckout(keep) {
+  const { lines, subtotal } = cartTotals();
+  if (!lines.length) return;
+  const store = stores.find((s) => s.id === cart.storeId) || current;
+  const bairro = keep ? $('bairro')?.value : (saved.bairro || 'Pindorama');
+  const fee = bairros[bairro] ?? 0;
+  $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
+    ${lines.map((l) => `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+    <div class="line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
+    <div class="line"><span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span></div>
+    <div class="line total"><span>Total</span><span>${brl(subtotal + fee)}</span></div>
+    <label>Seu nome</label><input id="cname" value="${esc(keep ? $('cname').value : saved.name || '')}">
+    <label>Seu WhatsApp</label><input id="cwhats" inputmode="tel" value="${esc(keep ? $('cwhats').value : saved.whatsapp || '')}" placeholder="(82) 99999-9999">
+    <label>Bairro</label><select id="bairro" onchange="openCheckout(true)">
+      ${Object.entries(bairros).map(([b, f]) => `<option ${b === bairro ? 'selected' : ''} value="${esc(b)}">${esc(b)} — entrega ${brl(f)}</option>`).join('')}</select>
+    <label>Endereço (rua, número)</label><input id="caddr" value="${esc(keep ? $('caddr').value : saved.address || '')}">
+    <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
+    <label>Pagamento na entrega</label>
+    <div class="pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão']].map(([p, l]) =>
+      `<button class="${payment === p ? 'on' : ''}" onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
+    ${payment === 'pix' && store.pixKey ? `<p class="muted">Chave Pix da loja: <b>${esc(store.pixKey)}</b></p>` : ''}
+    ${payment === 'dinheiro' ? `<label>Troco pra quanto? (opcional)</label><input id="ctroco" inputmode="decimal" placeholder="Ex.: 100">` : ''}
+    <button class="btn" onclick="submitOrder()">Enviar pedido</button>
+    <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
+  $('sheet').classList.add('open');
+}
+function closeSheet() { $('sheet').classList.remove('open'); }
+async function submitOrder() {
+  const body = { storeId: cart.storeId, customerName: $('cname').value.trim(),
+    whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
+    reference: $('cref').value.trim(), payment,
+    changeFor: payment === 'dinheiro' ? parseFloat(($('ctroco')?.value || '').replace(',', '.')) || null : null,
+    items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
+  if (!body.customerName || !body.whatsapp || !body.address) return toast('Preenche nome, WhatsApp e endereço.');
+  try {
+    const d = await api('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    localStorage.setItem('cf_customer', JSON.stringify({ name: body.customerName, whatsapp: body.whatsapp, address: body.address, bairro: body.bairro }));
+    cart = { storeId: null, items: {} }; localStorage.removeItem('cf_cart'); renderCartbar();
+    const o = d.order;
+    const txt = encodeURIComponent(`Olá, ${o.storeName}! Fiz o pedido #${o.number} no Coruripe Food.\n`
+      + o.items.map((l) => `${l.qty}× ${l.name}`).join('\n')
+      + `\nTotal: ${brl(o.total)} (${o.payment})\n${o.customerName} — ${o.address}, ${o.bairro}`);
+    $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
+      <div style="font-size:54px">✅</div><h2 style="margin:10px 0">Pedido #${o.number} enviado!</h2>
+      <p class="muted">${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
+      ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
+      <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
+    if (current) renderMenu();
+  } catch (e) { toast(e.message); }
+}
+load().catch((e) => toast(e.message));

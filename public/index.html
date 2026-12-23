@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coruripe Food — delivery de Coruripe e Pindorama</title>
+<link rel="stylesheet" href="/styles.css"><link rel="manifest" href="/manifest.json"></head>
+<body>
+<div id="home">
+  <header><div class="logo">Coruripe <span>Food</span></div>
+  <div class="sub">📍 Entregar em Coruripe / Pindorama, AL</div></header>
+  <div class="search"><input id="q" placeholder="Buscar loja ou comida..." oninput="renderStores()"></div>
+  <div class="chips" id="chips"></div>
+  <h2>Lojas em destaque</h2>
+  <div id="stores"></div>
+  <p class="muted" style="text-align:center;margin:20px">É dono de loja? <a href="/loja">Painel da loja</a></p>
+</div>
+<div id="menu" style="display:none"></div>
+<button class="cartbar" id="cartbar" onclick="openCheckout()"></button>
+<div class="sheet" id="sheet"><div class="box" id="sheetbox"></div></div>
+<div class="toast" id="toast"></div>
+<script src="/client.js"></script>
+</body></html>

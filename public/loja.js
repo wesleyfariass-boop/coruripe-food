@@ -1,0 +1,44 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token = localStorage.getItem('cf_store_token') || '';
+let myStore = JSON.parse(localStorage.getItem('cf_store') || 'null');
+const NEXT = { recebido: [['aceito','✅ Aceitar'],['recusado','Recusar']], aceito: [['preparando','👨‍🍳 Preparando']],
+  preparando: [['saiu','🛵 Saiu pra entrega']], saiu: [['entregue','✅ Entregue']], entregue: [], recusado: [] };
+const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu pra entrega', entregue:'Entregue', recusado:'Recusado' };
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600);}
+async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'erro');return d;}
+async function init(){
+  const stores=await (await fetch('/api/stores')).json();
+  $('store').innerHTML=stores.map(s=>`<option value="${s.id}">${esc(s.name)}${s.isExample?' (exemplo)':''}</option>`).join('');
+  if(token&&myStore)show();
+}
+async function login(){
+  try{const d=await api('/api/store/login',{method:'POST',body:JSON.stringify({storeId:$('store').value,password:$('pw').value})});
+    token=d.token;myStore=d.store;localStorage.setItem('cf_store_token',token);localStorage.setItem('cf_store',JSON.stringify(myStore));show();
+  }catch(e){toast(e.message);}
+}
+function show(){$('login').style.display='none';$('app').style.display='block';
+  $('storename').textContent=myStore.name;$('open').checked=myStore.open;loadOrders();
+  setInterval(loadOrders,15000);}
+async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'POST',body:JSON.stringify({open:$('open').checked})});
+  localStorage.setItem('cf_store',JSON.stringify(myStore));toast(myStore.open?'Loja aberta':'Loja fechada');}catch(e){toast(e.message);}}
+async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
+async function loadOrders(){
+  try{const orders=await api('/api/panel/orders');
+  $('orders').innerHTML=orders.length?orders.map(o=>`<div class="card">
+    <h3>Pedido #${o.number} <span class="status ${o.status}">${LABEL[o.status]}</span></h3>
+    <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')}</p>
+    ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
+    <div class="line"><span>Entrega (${esc(o.bairro)})</span><span>${brl(o.deliveryFee)}</span></div>
+    <div class="line total"><span>Total</span><span>${brl(o.total)}</span></div>
+    <p class="muted">👤 ${esc(o.customerName)} • ${esc(o.address)}, ${esc(o.bairro)}${o.reference?' • '+esc(o.reference):''}<br>
+    💳 ${o.payment}${o.changeFor?' • troco pra '+brl(o.changeFor):''}</p>
+    <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
+    ${o.whatsapp?`<a href="https://wa.me/55${o.whatsapp}" target="_blank"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}</div>
+  </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';
+  }catch(e){if(/login/.test(e.message)){localStorage.removeItem('cf_store_token');location.reload();}}
+}
+init();
