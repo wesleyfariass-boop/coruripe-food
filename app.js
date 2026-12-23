@@ -30,6 +30,7 @@ const mp = require('./mp');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+app.get('/cadastrar', (req, res) => res.sendFile(path.join(__dirname, 'public', 'cadastrar.html')));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'coruripe123';
@@ -54,89 +55,49 @@ function seedState() {
     image: m.image ? '/images/senshi/' + path.basename(m.image) : '',
     available: m.available !== false, sort: m.sort_order || 99,
   }));
-  /* Lojas reais em vitrine: ainda NÃO autorizaram entrar. Ficam fechadas
-     (pendingOwner) até o dono aceitar, confirmar cardápio/preços/Pix,
-     conectar o Mercado Pago e o Wesley ativar no ADM. Sem chave Pix
-     inventada e sem foto de terceiro (só emoji). A senha inicial é
-     aleatória e descartada: o Wesley define uma nova no ADM antes de
-     entregar o painel ao dono, que deve trocá-la no primeiro uso.
-     Preço 0 + available:false = item conhecido, preço a confirmar. */
-  const vitrine = (id, name, category, emoji, desc, whatsapp, address, instagram, hours, sort, menu) => ({
-    store: { id, name, category, emoji, description: desc, whatsapp, pixKey: '',
-      address, instagram, hours, commissionPct: 10, deliveryTime: hours, rating: null, image: '',
-      isExample: false, pendingOwner: true, open: false, sort,
-      passwordHash: sha(crypto.randomBytes(32).toString('hex')) },
-    items: menu.map((m, i) => ({ id: id + '_' + i, storeId: id, name: m[0], description: m[2] || '',
-      price: m[1], category: m[3] || 'Cardápio', image: '', available: m[1] > 0, sort: i + 1 })),
-  });
-  const ex = [
-    vitrine('garota-do-atlantico', 'Garota do Atlântico', 'Pizza', '🍕',
-      'Restaurante e pizzaria — AL-101, Coruripe • 11h às 23h',
-      '5582993736791', 'AL-101 / Rodovia Eng. Gutemberg Breda Neto, Coruripe - AL',
-      '@garotarestaurante_pizzaria', '11h–23h', 10, [
-        ['Pizza', 0, 'Sabores e preço a confirmar com a loja', 'Pizzas'],
-        ['Carne de Sol Completa', 0, 'Preço a confirmar com a loja', 'Pratos'],
-        ['Lasanha de Camarão', 0, 'Preço a confirmar com a loja', 'Massas'],
-        ['Filé com Fritas', 0, 'Preço a confirmar com a loja', 'Pratos'],
-        ['Salmão com Alcaparras', 0, 'Preço a confirmar com a loja', 'Pratos']]),
-    vitrine('daruma', 'Daruma', 'Japonesa', '🍣',
-      'Restaurante japonês — Rodovia Eng. Gutemberg Breda Neto (Posto BR) • 7h às 23h',
-      '5582991212699', 'Rodovia Eng. Gutemberg Breda Neto, conveniência do Posto BR, Coruripe - AL',
-      '@daruma_coruripe', '7h–23h', 20, [
-        ['Dinamite + Coca Lata', 38.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
-        ['Combinado 15 peças + Coca Lata', 58.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
-        ['Poke Havaí + Guaraná Lata', 59.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
-        ['Poke Beach + Guaraná Lata', 54.90, 'Combo público do iFood — confirmar com a loja', 'Combos']]),
-    vitrine('panificacao-doce-mel', 'Panificação Doce Mel', 'Padaria', '🍞',
-      'Padaria e pizzaria — em frente à Praça da Bíblia • 5h às 2h • delivery 16h às 2h (seg–sáb)',
-      '5582993482293', 'Rua D, 54, em frente à Praça da Bíblia, Coruripe - AL',
-      '@panificacaodocemel', '5h–2h', 30, [
-        ['Pizza G', 34.99, '4 sabores — confirmar sabores com a loja', 'Pizzas'],
-        ['Cuscuz com Carne Grelhada', 19.99, 'Confirmar acompanhamento com a loja', 'Pratos'],
-        ['Pão (promoção de sábado)', 0.40, 'Preço público de sábado — confirmar com a loja', 'Padaria']]),
-    vitrine('jo-burgerr', 'Jô Burgerr', 'Lanches', '🍔',
-      'Hamburgueria — Praça Dr. Lima Castro • 18h às 23h',
-      '5582993368163', 'Praça Dr. Lima Castro, Coruripe - AL',
-      '@jo.burgerr', '18h–23h', 40, [
-        ['Hambúrguer Artesanal', 0, 'Preço a confirmar com a loja', 'Hambúrgueres'],
-        ['Burgerr Mozão', 0, 'Cream cheese empanado com carne de sol e blend de 150g — preço a confirmar', 'Hambúrgueres'],
-        ['Mini Hambúrguer (3 de 90g)', 0, 'Havaiano, cheddar e sertão — preço a confirmar', 'Hambúrgueres'],
-        ['Sanduíche', 0, 'Preço a confirmar com a loja', 'Lanches'],
-        ['Batata Frita', 0, 'Preço a confirmar com a loja', 'Porções']]),
-  ];
+  /* Só o SENSHI no seed (Wesley mandou tirar as 4 lojas vitrine em
+     2026-12-23). Loja nova entra pelo ADM; o mecanismo pendingOwner
+     (EM BREVE/AGUARDANDO DONO, pedidos bloqueados) continua no código
+     para quando uma loja real for cadastrada antes de o dono aceitar. */
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 1 },
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2 },
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
         pixKey: '82 99111-6249', commissionPct: 0, deliveryTime: '40-60 min', rating: 4.9,
         image: '/images/senshi/logo-senshi.jpg', isExample: false, open: true, sort: 1,
         passwordHash: sha('senshi123') },
-      ...ex.map((e) => e.store),
     ],
-    items: [...items, ...ex.flatMap((e) => e.items)],
+    items,
     orders: [],
     orderSeq: 0,
   };
 }
 
-/* Migração única do banco já no ar: tira as 3 lojas de exemplo e entra
-   com as 4 lojas reais em vitrine (fechadas, aguardando o dono). Não mexe
-   no SENSHI, nos pedidos nem em loja vitrine que já exista (preserva
-   senha, Mercado Pago conectado e edições do ADM). */
+/* Migração do banco já no ar.
+   v1 (2026-12-23, madrugada): tirou as 3 lojas de exemplo e entrou com
+   4 lojas reais em vitrine. v2 (mesma madrugada, ordem do Wesley): tira
+   as 4 vitrines e seus itens, sem voltar com os exemplos — fica só o
+   SENSHI. Preserva SENSHI (inclusive Mercado Pago conectado), pedidos e
+   qualquer vitrine que já tenha sido ativada/conectada ou ganhado Pix/
+   pedido: essa virou loja real e NÃO é apagada. */
 function migrateShowcaseStores(s) {
   s.settings = s.settings || {};
-  if ((s.settings.showcaseStoresVersion || 0) >= 1) return false;
+  if ((s.settings.showcaseStoresVersion || 0) >= 2) return false;
   const exampleIds = ['pizzaria-da-praca', 'lanche-do-ze', 'acai-pontal'];
-  s.stores = (s.stores || []).filter((x) => !exampleIds.includes(x.id));
-  s.items = (s.items || []).filter((x) => !exampleIds.includes(x.storeId));
-  const fresh = seedState();
-  for (const store of fresh.stores) {
-    if (store.id === 'senshi' || s.stores.some((x) => x.id === store.id)) continue;
-    s.stores.push(store);
-    s.items.push(...fresh.items.filter((x) => x.storeId === store.id));
+  const showcaseIds = ['garota-do-atlantico', 'daruma', 'panificacao-doce-mel', 'jo-burgerr'];
+  const orderStoreIds = new Set((s.orders || []).map((o) => o.storeId));
+  const removeIds = new Set(exampleIds);
+  for (const store of s.stores || []) {
+    if (!showcaseIds.includes(store.id)) continue;
+    const untouchedShowcase = store.pendingOwner === true
+      && !(store.mp && store.mp.accessToken) && !store.pixKey
+      && !orderStoreIds.has(store.id);
+    if (untouchedShowcase) removeIds.add(store.id);
   }
-  s.settings.showcaseStoresVersion = 1;
+  s.stores = (s.stores || []).filter((x) => !removeIds.has(x.id));
+  s.items = (s.items || []).filter((x) => !removeIds.has(x.storeId));
+  s.settings.showcaseStoresVersion = 2;
   return true;
 }
 
@@ -193,8 +154,10 @@ const needStoreOrAdmin = (req, res, next) => {
   if (!p) return res.status(401).json({ error: 'login necessário' });
   req.auth = p; next();
 };
-const publicStore = (s) => { const { passwordHash, mp: mpConn, ...rest } = s;
-  return { ...rest, mpConnected: !!(mpConn && mpConn.accessToken),
+/* ownerName (nome do dono, do cadastro público) só aparece pro ADM. */
+const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, ...rest } = s;
+  return { ...rest, ...(admin ? { ownerName: ownerName || '' } : {}),
+    mpConnected: !!(mpConn && mpConn.accessToken),
     mpConnectedAt: (mpConn && mpConn.connectedAt) || null }; };
 /* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido). */
 const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
@@ -252,7 +215,51 @@ async function mpRefreshOrder(order) {
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
 app.get('/api/bairros', (req, res) => res.json(BAIRROS));
 app.get('/api/stores', (req, res) => res.json(
-  [...state.stores].sort((a, b) => a.sort - b.sort).map(publicStore)));
+  [...state.stores].sort((a, b) => a.sort - b.sort).map((s) => publicStore(s))));
+
+/* Cadastro público: qualquer dono cadastra a própria loja sozinho.
+   Nasce PENDENTE (pendingOwner/EM BREVE, sem pedido) até o Wesley
+   aprovar/ativar no ADM — protege contra cadastro falso. Comissão
+   padrão 10%. Dono já entra no painel /loja com a senha que criou,
+   monta o cardápio e conecta o Mercado Pago enquanto aguarda. */
+const signupHits = new Map(); // ip -> [timestamps], limite simples anti-abuso
+app.post('/api/stores/signup', async (req, res) => {
+  const ip = req.ip || 'sem-ip';
+  const now = Date.now();
+  const hits = (signupHits.get(ip) || []).filter((t) => now - t < 3600e3);
+  if (hits.length >= 20) return res.status(429).json({ error: 'muitos cadastros seguidos, tenta daqui a pouco' });
+  hits.push(now); signupHits.set(ip, hits);
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 80);
+  const ownerName = String(b.ownerName || '').trim().slice(0, 80);
+  const password = String(b.password || '');
+  let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
+  if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = '55' + whatsapp;
+  if (name.length < 2) return res.status(400).json({ error: 'bota o nome da loja' });
+  if (ownerName.length < 2) return res.status(400).json({ error: 'bota seu nome (dono da loja)' });
+  if (!/^55\d{10,11}$/.test(whatsapp)) return res.status(400).json({ error: 'WhatsApp inválido — usa DDD + número' });
+  if (password.length < 6) return res.status(400).json({ error: 'senha precisa de pelo menos 6 caracteres' });
+  const norm = (s) => slugify(s);
+  if (state.stores.some((s) => norm(s.name) === norm(name)))
+    return res.status(409).json({ error: 'já existe uma loja com esse nome no app' });
+  if (state.stores.filter((s) => s.pendingOwner).length >= 100)
+    return res.status(429).json({ error: 'cadastros pausados no momento, fala com o dono do app' });
+  const category = String(b.category || 'Comida').trim().slice(0, 40) || 'Comida';
+  const emoji = /pizza/i.test(category) ? '🍕' : /lanche|burger|hamb/i.test(category) ? '🍔'
+    : /açaí|acai/i.test(category) ? '🍧' : /japones|sushi/i.test(category) ? '🍣'
+    : /padaria/i.test(category) ? '🍞' : '🍽️';
+  let id = slugify(name);
+  if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
+  const store = { id, name, category, emoji, description: '', ownerName,
+    whatsapp, pixKey: String(b.pixKey || '').trim().slice(0, 120),
+    commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
+    address: '', instagram: '', hours: '', isExample: false,
+    pendingOwner: true, open: false, sort: 50, signupAt: new Date().toISOString(),
+    passwordHash: sha(password) };
+  state.stores.push(store);
+  await save();
+  res.status(201).json({ store: publicStore(store), token: makeToken('store', store.id) });
+});
 app.get('/api/stores/:id/menu', (req, res) => {
   const s = findStore(req.params.id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
@@ -400,6 +407,55 @@ app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   res.json(publicStore(s));
 });
 
+
+/* Cardápio pelo painel da loja: dono monta/edita só os itens dele,
+   inclusive enquanto a loja aguarda aprovação. */
+const panelStoreId = (req) => req.auth.role === 'store' ? req.auth.storeId : (req.query.storeId || (req.body || {}).storeId);
+app.get('/api/panel/items', needStoreOrAdmin, (req, res) => {
+  const id = panelStoreId(req);
+  if (!findStore(id)) return res.status(404).json({ error: 'loja não encontrada' });
+  res.json(state.items.filter((i) => i.storeId === id).sort((a, b) => a.sort - b.sort));
+});
+app.post('/api/panel/items', needStoreOrAdmin, async (req, res) => {
+  const s = findStore(panelStoreId(req));
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  if (!b.name || !(Number(b.price) > 0)) return res.status(400).json({ error: 'nome e preço são obrigatórios' });
+  const item = { id: uid('item'), storeId: s.id, name: String(b.name).slice(0, 100),
+    description: String(b.description || '').slice(0, 250), price: money(b.price),
+    category: String(b.category || 'Cardápio').slice(0, 60), image: String(b.image || '').slice(0, 300),
+    available: b.available !== false,
+    sort: state.items.filter((i) => i.storeId === s.id).length + 1 };
+  state.items.push(item);
+  await save();
+  res.status(201).json(item);
+});
+const ownItem = (req, res) => {
+  const item = state.items.find((i) => i.id === req.params.id);
+  if (!item) { res.status(404).json({ error: 'item não encontrado' }); return null; }
+  if (req.auth.role === 'store' && item.storeId !== req.auth.storeId) {
+    res.status(403).json({ error: 'item de outra loja' }); return null; }
+  return item;
+};
+app.patch('/api/panel/items/:id', needStoreOrAdmin, async (req, res) => {
+  const item = ownItem(req, res); if (!item) return;
+  const b = req.body || {};
+  if (b.name !== undefined) item.name = String(b.name).slice(0, 100);
+  if (b.description !== undefined) item.description = String(b.description).slice(0, 250);
+  if (b.category !== undefined) item.category = String(b.category).slice(0, 60);
+  if (b.image !== undefined) item.image = String(b.image).slice(0, 300);
+  if (b.price !== undefined && Number(b.price) > 0) item.price = money(b.price);
+  if (b.available !== undefined) item.available = !!b.available;
+  await save();
+  res.json(item);
+});
+app.delete('/api/panel/items/:id', needStoreOrAdmin, async (req, res) => {
+  const item = ownItem(req, res); if (!item) return;
+  state.items = state.items.filter((i) => i.id !== item.id);
+  await save();
+  res.json({ ok: true });
+});
+
 app.get('/api/panel/mp/status', needStoreOrAdmin, (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
   const s = findStore(id);
@@ -424,7 +480,7 @@ app.post('/api/panel/mp/disconnect', needStoreOrAdmin, async (req, res) => {
 });
 
 // ---------- ADM do dono ----------
-app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map(publicStore)));
+app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map((s) => publicStore(s, true))));
 app.post('/api/admin/stores', needAdmin, async (req, res) => {
   const b = req.body || {};
   if (!b.name) return res.status(400).json({ error: 'nome da loja é obrigatório' });
@@ -433,6 +489,7 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
   const store = { id, name: String(b.name).slice(0, 80), category: b.category || 'Comida',
     emoji: b.emoji || '🍽️', description: b.description || '',
     whatsapp: String(b.whatsapp || '').replace(/\D/g, ''), pixKey: b.pixKey || '',
+    ownerName: String(b.ownerName || '').slice(0, 80),
     commissionPct: Math.max(0, Math.min(50, Number(b.commissionPct) || 0)),
     deliveryTime: b.deliveryTime || '30-45 min', rating: null, image: b.image || '',
     address: b.address || '', instagram: b.instagram || '', hours: b.hours || '',
@@ -441,7 +498,7 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     sort: Number(b.sort) || 10, passwordHash: sha(b.password || 'loja123') };
   state.stores.push(store);
   await save();
-  res.status(201).json(publicStore(store));
+  res.status(201).json(publicStore(store, true));
 });
 app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   const s = findStore(req.params.id);
@@ -458,7 +515,7 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
   if (b.password) s.passwordHash = sha(b.password);
   await save();
-  res.json(publicStore(s));
+  res.json(publicStore(s, true));
 });
 app.delete('/api/admin/stores/:id', needAdmin, async (req, res) => {
   if (req.params.id === 'senshi') return res.status(400).json({ error: 'o SENSHI não pode ser apagado' });
