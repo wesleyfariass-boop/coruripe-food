@@ -96,7 +96,10 @@ function openCheckout(keep) {
     <label>Pagamento na entrega</label>
     <div class="pay">${[['pix','Pix'],['dinheiro','Dinheiro'],['cartao','Cartão']].map(([p, l]) =>
       `<button class="${payment === p ? 'on' : ''}" onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
-    ${payment === 'pix' && store.pixKey ? `<p class="muted">Chave Pix da loja: <b>${esc(store.pixKey)}</b></p>` : ''}
+    ${payment === 'pix' && store.mpConnected ? `<label>Seu e-mail (pra pagar o Pix no app)</label>
+      <input id="cemail" type="email" value="${esc(keep ? ($('cemail')?.value || '') : saved.email || '')}" placeholder="voce@email.com">
+      <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>`
+      : payment === 'pix' && store.pixKey ? `<p class="muted">Chave Pix da loja: <b>${esc(store.pixKey)}</b></p>` : ''}
     ${payment === 'dinheiro' ? `<label>Troco pra quanto? (opcional)</label><input id="ctroco" inputmode="decimal" placeholder="Ex.: 100">` : ''}
     <button class="btn" onclick="submitOrder()">Enviar pedido</button>
     <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
@@ -106,24 +109,60 @@ function closeSheet() { $('sheet').classList.remove('open'); }
 async function submitOrder() {
   const body = { storeId: cart.storeId, customerName: $('cname').value.trim(),
     whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
-    reference: $('cref').value.trim(), payment,
+    reference: $('cref').value.trim(), payment, email: $('cemail')?.value.trim() || '',
     changeFor: payment === 'dinheiro' ? parseFloat(($('ctroco')?.value || '').replace(',', '.')) || null : null,
     items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
   if (!body.customerName || !body.whatsapp || !body.address) return toast('Preenche nome, WhatsApp e endereço.');
   try {
     const d = await api('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    localStorage.setItem('cf_customer', JSON.stringify({ name: body.customerName, whatsapp: body.whatsapp, address: body.address, bairro: body.bairro }));
+    localStorage.setItem('cf_customer', JSON.stringify({ name: body.customerName, whatsapp: body.whatsapp, address: body.address, bairro: body.bairro, email: body.email }));
     cart = { storeId: null, items: {} }; localStorage.removeItem('cf_cart'); renderCartbar();
     const o = d.order;
     const txt = encodeURIComponent(`Olá, ${o.storeName}! Fiz o pedido #${o.number} no Coruripe Food.\n`
       + o.items.map((l) => `${l.qty}× ${l.name}`).join('\n')
       + `\nTotal: ${brl(o.total)} (${o.payment})\n${o.customerName} — ${o.address}, ${o.bairro}`);
-    $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
-      <div style="font-size:54px">✅</div><h2 style="margin:10px 0">Pedido #${o.number} enviado!</h2>
-      <p class="muted">${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
-      ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
-      <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
+    if (d.pix && d.pix.qrCode) showPix(o, d, txt);
+    else {
+      $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
+        <div style="font-size:54px">✅</div><h2 style="margin:10px 0">Pedido #${o.number} enviado!</h2>
+        <p class="muted">${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
+        ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
+        <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
+    }
     if (current) renderMenu();
   } catch (e) { toast(e.message); }
+}
+let pixTimer = null;
+function showPix(o, d, txt) {
+  $('sheetbox').innerHTML = `<div style="text-align:center;padding:10px 0">
+    <h2 style="margin:10px 0">Pedido #${o.number} — paga o Pix</h2>
+    <p class="muted">Total <b>${brl(o.total)}</b> pra ${esc(o.storeName)}. O código vale 30 minutos.</p>
+    ${d.pix.qrCodeBase64 ? `<img alt="QR Code Pix" style="width:230px;max-width:80%;background:#fff;padding:8px;border-radius:12px" src="data:image/png;base64,${d.pix.qrCodeBase64}">` : ''}
+    <label style="text-align:left">Pix copia e cola</label>
+    <input id="pixcode" readonly value="${esc(d.pix.qrCode)}">
+    <button class="btn" onclick="copyPix()">Copiar código Pix</button>
+    <p class="muted" id="pixstatus">⏳ Aguardando o pagamento cair…</p>
+    ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
+    <button class="btn ghost" onclick="stopPix();closeSheet();back()">Voltar pras lojas</button></div>`;
+  stopPix();
+  let tries = 0;
+  pixTimer = setInterval(async () => {
+    if (++tries > 120) return stopPix(); // ~10 min
+    try {
+      const s = await api('/api/orders/' + o.id + '/payment');
+      if (s.paymentStatus === 'pago') {
+        stopPix();
+        $('pixstatus').innerHTML = '✅ <b>Pagamento confirmado!</b> A loja já pode preparar.';
+        toast('Pix pago! ✅');
+      } else if (s.paymentStatus === 'pagamento_recusado') {
+        stopPix(); $('pixstatus').textContent = '❌ Pagamento recusado/expirado. Fala com a loja no WhatsApp.';
+      }
+    } catch (e) { /* tenta de novo */ }
+  }, 5000);
+}
+function stopPix() { if (pixTimer) { clearInterval(pixTimer); pixTimer = null; } }
+async function copyPix() {
+  try { await navigator.clipboard.writeText($('pixcode').value); toast('Código Pix copiado!'); }
+  catch (e) { $('pixcode').select(); document.execCommand('copy'); toast('Código Pix copiado!'); }
 }
 load().catch((e) => toast(e.message));
