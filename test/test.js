@@ -634,6 +634,28 @@ const mpMock = http.createServer((req, res) => {
     assert.ok(!('application_fee' in senshiCardSent), 'SENSHI sem application_fee no cartão');
     assert.strictEqual(senshiCardSent.transaction_amount, 65);
 
-    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split).');
+    // alerta sonoro + comanda imprimível (frontend do painel/ADM)
+    const pageText = async (p) => { const res = await fetch(base + p);
+      assert.strictEqual(res.status, 200, p); return res.text(); };
+    const lojaHtml = await pageText('/loja');
+    assert.match(lojaHtml, /Pedido novo!/); assert.match(lojaHtml, /\/comanda\.js/);
+    assert.match(lojaHtml, /alertbox/);
+    const lojaJs = await pageText('/loja.js');
+    assert.match(lojaJs, /Ativar alerta sonoro/);
+    assert.match(lojaJs, /AudioContext/); assert.match(lojaJs, /navigator\.vibrate/);
+    assert.match(lojaJs, /setInterval\(loadOrders,10000\)/);
+    assert.match(lojaJs, /Imprimir comanda/);
+    assert.match(lojaJs, /paymentStatus==='pago'/, 'alerta só em pedido pago');
+    const comandaJs = await pageText('/comanda.js');
+    assert.match(comandaJs, /printComanda/); assert.match(comandaJs, /PAGO/);
+    assert.match(comandaJs, /RETIRADA NO LOCAL/);
+    const adminHtml = await pageText('/admin');
+    assert.match(adminHtml, /\/comanda\.js/);
+    assert.match(await pageText('/admin.js'), /Imprimir comanda/);
+    const css = await pageText('/styles.css');
+    assert.match(css, /@media print/); assert.match(css, /80mm/);
+    assert.match(css, /#comanda-print/);
+
+    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split, alerta sonoro, comanda).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
