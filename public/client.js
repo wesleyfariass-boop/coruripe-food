@@ -22,6 +22,13 @@ async function load() {
   renderStores(); renderCartbar();
 }
 function setCat(c) { cat = c; load(); }
+/* Texto do horário no card/cardápio: fora do horário mostra quando abre. */
+function horarioTexto(s) {
+  if (s.pendingOwner) return '';
+  if (s.opensAt && s.closesAt)
+    return (!s.open && s.manualOverride !== false && s.scheduleOpen === false) ? `🕐 Abre às ${s.opensAt}` : `🕐 ${s.opensAt}–${s.closesAt}`;
+  return s.hours ? `🕐 ${s.hours}` : '';
+}
 function renderStores() {
   const q = ($('q').value || '').toLowerCase();
   const list = stores.filter((s) => (cat === 'Todos' || s.category === cat)
@@ -36,7 +43,8 @@ function renderStores() {
         <p>${esc(s.description || s.category)}</p>
         <div class="loja-meta">
           ${s.rating ? `<span class="nota">★ ${s.rating}</span>` : ''}
-          <span class="tempo">🕐 ${esc(s.hours || s.deliveryTime)}</span>
+          <span class="tempo">🛵 ${esc(s.deliveryTime)}</span>
+          ${horarioTexto(s) ? `<span class="tempo">${esc(horarioTexto(s))}</span>` : ''}
           <span class="taxa">${s.pendingOwner ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
         </div>
       </div>
@@ -54,7 +62,7 @@ function renderMenu() {
   const cats = [...new Set(menuItems.map((i) => i.category))];
   $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
     <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.pendingOwner ? '<span class="badge">EM BREVE</span>' : current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
-    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : current.open ? '' : ' • Fechada agora'}</div></header>
+    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
     ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
       <div class="item ${i.available ? '' : 'closed'}">
         ${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}
@@ -95,7 +103,8 @@ function openCheckout(keep) {
   const { lines, subtotal } = cartTotals();
   if (!lines.length) return;
   const store = stores.find((s) => s.id === cart.storeId) || current;
-  if (!store || store.pendingOwner || !store.open) return toast('Essa loja ainda não está recebendo pedidos.');
+  if (!store || store.pendingOwner || !store.open) return toast(store && store.opensAt && store.manualOverride !== false && store.scheduleOpen === false
+    ? `Essa loja está fechada agora — abre às ${store.opensAt}.` : 'Essa loja ainda não está recebendo pedidos.');
   const bairro = keep ? $('bairro')?.value : (saved.bairro || 'Pindorama');
   const fee = bairros[bairro] ?? 0;
   $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>

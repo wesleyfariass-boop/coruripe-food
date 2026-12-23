@@ -15,6 +15,12 @@
   <label>Seu nome (dono da loja)</label><input id="s_owner" placeholder="Seu nome" autocomplete="name">
   <label>Seu WhatsApp (com DDD)</label><input id="s_whats" inputmode="tel" placeholder="82 99999-9999" autocomplete="tel">
   <label>Chave Pix da loja (opcional)</label><input id="s_pix" placeholder="Pode deixar pra depois">
+  <label>Horário de funcionamento (opcional)</label>
+  <div style="display:flex;gap:10px">
+    <div style="flex:1"><label>Abre às</label><input id="s_open" type="time"></div>
+    <div style="flex:1"><label>Fecha às</label><input id="s_close" type="time"></div>
+  </div>
+  <p class="muted">Com horário, a loja abre e fecha sozinha todo dia. Sem horário, você abre e fecha na mão no painel. Dá pra mudar depois.</p>
   <label>Crie uma senha pro painel da loja</label><input id="s_pw" type="password" placeholder="Mínimo 6 caracteres" autocomplete="new-password">
   <label>Repete a senha</label><input id="s_pw2" type="password" autocomplete="new-password">
   <button class="btn" onclick="signup()">Cadastrar minha loja</button>

@@ -12,8 +12,21 @@
 <p class="muted" style="text-align:center">Ainda não tem loja no app? <a href="/cadastrar"><b>Cadastre sua loja grátis</b></a></p></div>
 <div id="app" style="display:none">
   <div class="card"><h3 id="storename"></h3>
-  <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label></div>
+  <p class="muted" id="open_status"></p>
+  <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label>
+  <p class="muted">Esse botão manda mais que o horário: fechou na mão, fica fechada até você abrir de novo. Abriu na mão fora do horário, recebe pedido do mesmo jeito.</p></div>
   <div id="pendingbox"></div>
+  <div class="card"><h3>🕐 Horário de funcionamento</h3>
+    <p class="muted" id="hours_status"></p>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label>Abre às</label><input id="h_open" type="time"></div>
+      <div style="flex:1"><label>Fecha às</label><input id="h_close" type="time"></div>
+    </div>
+    <button class="btn" onclick="saveHours()">Salvar horário</button>
+    <div class="row">
+      <button class="btn small ghost" id="hours_auto" style="display:none" onclick="autoHours()">Voltar ao horário automático</button>
+      <button class="btn small ghost" onclick="clearHours()">Sem horário (abrir/fechar na mão)</button>
+    </div></div>
   <div class="card"><h3>💳 Mercado Pago</h3><div id="mpbox"><p class="muted">Conferindo…</p></div></div>
   <div class="card"><h3>🍽️ Meu cardápio</h3>
     <label>Nome do item</label><input id="i_name" placeholder="Ex.: Pizza grande calabresa">

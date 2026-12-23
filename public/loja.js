@@ -24,8 +24,8 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   try{const all=await (await fetch('/api/stores')).json();
     const mine=all.find(s=>s.id===myStore.id);
     if(mine){myStore=mine;localStorage.setItem('cf_store',JSON.stringify(myStore));}}catch(e){}
-  $('storename').textContent=myStore.name;$('open').checked=myStore.open;
-  $('open').disabled=!!myStore.pendingOwner;
+  $('storename').textContent=myStore.name;
+  renderHours();
   $('pendingbox').innerHTML=myStore.pendingOwner
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Monta o cardápio aqui embaixo e conecta seu Mercado Pago — quando o dono do app aprovar, os pedidos liberam e a gente te chama no WhatsApp.</p></div>'
     : '';
@@ -49,8 +49,36 @@ async function connectMp(){try{const d=await api('/api/panel/mp/connect');locati
 async function disconnectMp(){if(!confirm('Desconectar o Mercado Pago? O Pix volta pra sua chave manual.'))return;
   try{await api('/api/panel/mp/disconnect',{method:'POST',body:'{}'});loadMp();}catch(e){toast(e.message);}}
 async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{method:'PATCH',body:JSON.stringify({open:$('open').checked})});
-  localStorage.setItem('cf_store',JSON.stringify(myStore));toast(myStore.open?'Loja aberta':'Loja fechada');}
+  localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
+  toast(myStore.open?'Loja aberta recebendo pedidos':'Loja fechada');}
   catch(e){$('open').checked=myStore.open;toast(e.message);}}
+function renderHours(){
+  $('open').checked=!!myStore.open;
+  $('open').disabled=!!myStore.pendingOwner;
+  $('open_status').textContent=myStore.pendingOwner?'Agora: ⏳ EM BREVE, aguardando aprovação'
+    :myStore.open?'Agora: 🟢 aberta recebendo pedidos':'Agora: 🔴 fechada';
+  $('h_open').value=myStore.opensAt||'';$('h_close').value=myStore.closesAt||'';
+  const manual=myStore.manualOverride===true||myStore.manualOverride===false;
+  $('hours_auto').style.display=(myStore.opensAt&&manual&&!myStore.pendingOwner)?'':'none';
+  $('hours_status').textContent=!myStore.opensAt
+    ?'Sem horário definido: vale só o botão abrir/fechar aí em cima.'
+    :manual?`Horário todo dia: ${myStore.opensAt}–${myStore.closesAt}. Mas você ${myStore.manualOverride?'abriu':'fechou'} na mão, então fica assim até você mudar no botão ou voltar ao automático.`
+    :`Automático todo dia: abre às ${myStore.opensAt} e fecha às ${myStore.closesAt}.${myStore.pendingOwner?' Vale quando sua loja for aprovada.':''}`;
+}
+async function saveHours(){
+  const opensAt=$('h_open').value||null,closesAt=$('h_close').value||null;
+  if(!!opensAt!==!!closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
+  if(opensAt&&opensAt===closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
+  try{myStore=await api('/api/panel/store/hours',{method:'PATCH',body:JSON.stringify({opensAt,closesAt})});
+    localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
+    toast(opensAt?'Horário salvo! A loja passa a seguir esse horário.':'Horário tirado: agora é só abrir/fechar na mão.');
+  }catch(e){toast(e.message);}}
+function clearHours(){$('h_open').value='';$('h_close').value='';saveHours();}
+async function autoHours(){
+  try{myStore=await api('/api/panel/store/open',{method:'PATCH',body:JSON.stringify({open:null})});
+    localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
+    toast(myStore.open?'Voltou ao automático: loja aberta pelo horário.':'Voltou ao automático: abre às '+myStore.opensAt+'.');
+  }catch(e){toast(e.message);}}
 async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
 async function loadOrders(){
   try{const orders=await api('/api/panel/orders');

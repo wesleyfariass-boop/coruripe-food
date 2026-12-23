@@ -4,9 +4,12 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';set
 async function signup(){
   const b={name:$('s_name').value.trim(),category:$('s_cat').value.trim()||'Comida',
     ownerName:$('s_owner').value.trim(),whatsapp:$('s_whats').value,
-    pixKey:$('s_pix').value.trim(),password:$('s_pw').value};
+    pixKey:$('s_pix').value.trim(),password:$('s_pw').value,
+    opensAt:$('s_open').value||null,closesAt:$('s_close').value||null};
   if(!b.name)return toast('Bota o nome da loja.');
   if(!b.ownerName)return toast('Bota seu nome.');
+  if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
+  if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   if(b.whatsapp.replace(/\D/g,'').length<10)return toast('WhatsApp com DDD, por favor.');
   if(b.password.length<6)return toast('Senha precisa de pelo menos 6 caracteres.');
   if(b.password!==$('s_pw2').value)return toast('As senhas não batem.');

@@ -21,9 +21,9 @@ async function viewLojas(){
   const pending=stores.filter(s=>s.pendingOwner);
   const card=s=>`<div class="card">
       <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}</h3>
-      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'}<br>
+      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
-      ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.hours?'🕐 '+esc(s.hours)+'<br>':''}
+      ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
       WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
       Mercado Pago: ${s.mpConnected?'✅ conectado (Pix no app, comissão separada)':'⚪ não conectado (Pix manual)'}</p>
       <div class="row">
@@ -43,6 +43,11 @@ async function viewLojas(){
     <label>WhatsApp da loja (com DDD)</label><input id="n_whats" inputmode="tel" placeholder="82999999999">
     <label>Chave Pix da loja</label><input id="n_pix">
     <label>Comissão % que a loja te paga</label><input id="n_comm" inputmode="decimal" value="10">
+    <label>Horário de funcionamento (opcional)</label>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label>Abre às</label><input id="n_open" type="time"></div>
+      <div style="flex:1"><label>Fecha às</label><input id="n_close" type="time"></div>
+    </div>
     <label>Senha do painel da loja</label><input id="n_pw" value="loja123">
     <label class="switch"><input type="checkbox" id="n_pending" checked> Nascer EM BREVE (sem pedidos até você ativar)</label>
     <button class="btn" onclick="createStore()">Cadastrar e montar o cardápio →</button></div>`:''}
@@ -53,8 +58,11 @@ async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
     ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
     commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||'loja123',
+    opensAt:$('n_open').value||null,closesAt:$('n_close').value||null,
     pendingOwner:$('n_pending').checked};
   if(!b.name)return toast('Bota o nome da loja.');
+  if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
+  if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{const s=await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});
     showCreate=false;toast('Loja cadastrada! Monta o cardápio dela.');
     stores=await api('/api/admin/stores');viewItems(s.id);}catch(e){toast(e.message);}
@@ -70,7 +78,11 @@ function editStore(id){
     <label>Tempo de entrega</label><input id="e_time" value="${esc(s.deliveryTime||'')}">
     <label>Endereço</label><input id="e_addr" value="${esc(s.address||'')}">
     <label>Instagram</label><input id="e_inst" value="${esc(s.instagram||'')}">
-    <label>Horário</label><input id="e_hours" value="${esc(s.hours||'')}">
+    <label>Horário de funcionamento (vazio = só abrir/fechar na mão)</label>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label>Abre às</label><input id="e_open" type="time" value="${esc(s.opensAt||'')}"></div>
+      <div style="flex:1"><label>Fecha às</label><input id="e_close" type="time" value="${esc(s.closesAt||'')}"></div>
+    </div>
     <label>Nova senha da loja (deixa vazio pra manter)</label><input id="e_pw">
     <label class="switch"><input type="checkbox" id="e_pending" ${s.pendingOwner?'checked':''}> Vitrine — aguardando o dono aceitar/conectar Mercado Pago (pedidos bloqueados)</label>
     <label class="switch"><input type="checkbox" id="e_ex" ${s.isExample?'checked':''}> Loja de exemplo</label>
@@ -79,8 +91,11 @@ function editStore(id){
 async function saveStore(id){
   const b={name:$('e_name').value,category:$('e_cat').value,description:$('e_desc').value,
     whatsapp:$('e_whats').value,pixKey:$('e_pix').value,commissionPct:parseFloat($('e_comm').value.replace(',','.'))||0,
-    deliveryTime:$('e_time').value,address:$('e_addr').value,instagram:$('e_inst').value,hours:$('e_hours').value,
+    deliveryTime:$('e_time').value,address:$('e_addr').value,instagram:$('e_inst').value,
+    opensAt:$('e_open').value||null,closesAt:$('e_close').value||null,
     pendingOwner:$('e_pending').checked,isExample:$('e_ex').checked,password:$('e_pw').value||undefined};
+  if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
+  if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toast(e.message);}
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
