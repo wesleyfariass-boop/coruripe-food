@@ -15,7 +15,8 @@
  *   TOKEN_SECRET    Segredo dos tokens de login.
  *   MP_CLIENT_ID / MP_CLIENT_SECRET / MP_WEBHOOK_SECRET
  *                   App marketplace no Mercado Pago Developers (split 1:1).
- *                   Sem elas, o Pix continua manual (chave da loja).
+ *                   Pagamento é SÓ Pix/cartão no app: sem Mercado Pago
+ *                   configurado/conectado, a loja não recebe pedido.
  *   MP_PUBLIC_KEY   Public Key de produção da aplicação: o Brick tokeniza
  *                   o cartão no navegador do cliente. Sem ela, cartão de
  *                   crédito no app fica desativado (Pix não muda).
@@ -215,12 +216,17 @@ const needStoreOrAdmin = (req, res, next) => {
 /* ownerName (nome do dono, do cadastro público) só aparece pro ADM.
    open sai CALCULADO (horário + botão manual); scheduleOpen diz se o
    horário sozinho estaria aberto (null = sem horário definido). */
+/* Pagamento só no app (Pix/cartão com split): loja sem Mercado Pago
+   conectado NÃO recebe pedido — comissão nunca depende de cobrar depois.
+   Pedidos antigos em dinheiro/cartão na entrega continuam no histórico. */
+const storePaymentEnabled = (s) => !!(s && s.mp && s.mp.accessToken && mp.configured());
 const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, ...rest } = s;
   return { ...rest, ...(admin ? { ownerName: ownerName || '' } : {}),
     open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
     mpConnected: !!(mpConn && mpConn.accessToken),
+    paymentEnabled: storePaymentEnabled(s),
     mpConnectedAt: (mpConn && mpConn.connectedAt) || null,
     /* Cartão no app: só loja conectada + public key da aplicação.
        A public key é pública (vai no navegador pro Brick tokenizar);
@@ -352,7 +358,8 @@ app.post('/api/orders', async (req, res) => {
       ? ' — abre às ' + store.opensAt : '') });
   if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
   if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
-  if (!['pix', 'dinheiro', 'cartao', 'cartao_credito'].includes(b.payment)) return res.status(400).json({ error: 'forma de pagamento inválida' });
+  if (!['pix', 'cartao_credito'].includes(b.payment))
+    return res.status(400).json({ error: 'pagamento só no Pix ou cartão de crédito no app — dinheiro e cartão na entrega não são aceitos' });
   if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'carrinho vazio' });
   const lines = [];
   for (const it of b.items) {
@@ -361,13 +368,14 @@ app.post('/api/orders', async (req, res) => {
     if (!item || !item.available) return res.status(400).json({ error: 'item indisponível: ' + (it.id || '') });
     lines.push({ id: item.id, name: item.name, price: item.price, qty, note: String(it.note || '').slice(0, 200) });
   }
-  const storeConnected = !!(store.mp && store.mp.accessToken && mp.configured());
-  const useMp = b.payment === 'pix' && storeConnected;
+  const storeConnected = storePaymentEnabled(store);
+  if (!storeConnected)
+    return res.status(400).json({ error: 'essa loja ainda não liberou pagamento no app — ela precisa conectar o Mercado Pago pra receber pedidos' });
+  const useMp = b.payment === 'pix';
   const useCard = b.payment === 'cartao_credito';
-  /* Cartão no app SÓ com split: loja conectada + public key do Brick.
-     Sem isso não cria pedido — comissão nunca depende de cobrar depois. */
-  if (useCard && !(storeConnected && mp.cardConfigured()))
-    return res.status(400).json({ error: 'cartão de crédito no app ainda não está liberado nesta loja — paga no Pix ou na entrega' });
+  /* Cartão no app exige também a public key do Brick. Sem ela, Pix segue. */
+  if (useCard && !mp.cardConfigured())
+    return res.status(400).json({ error: 'cartão de crédito no app ainda não está liberado nesta loja — paga no Pix' });
   const card = (b.card && typeof b.card === 'object') ? b.card : {};
   const payerEmail = String((useCard && card.payer && card.payer.email) || b.email || '').trim().slice(0, 120);
   if ((useMp || useCard) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(payerEmail))
@@ -396,11 +404,11 @@ app.post('/api/orders', async (req, res) => {
     id: uid('ped'), number: ++state.orderSeq, storeId: store.id, storeName: store.name,
     customerName: String(b.customerName).slice(0, 80), whatsapp: String(b.whatsapp).replace(/\D/g, '').slice(0, 15),
     address: String(b.address).slice(0, 200), bairro: b.bairro, reference: String(b.reference || '').slice(0, 120),
-    payment: b.payment, changeFor: b.payment === 'dinheiro' ? money(b.changeFor) || null : null,
+    payment: b.payment, changeFor: null, // troco era do dinheiro na entrega (pedidos antigos mantêm o deles)
     items: lines, subtotal, deliveryFee, total: money(subtotal + deliveryFee),
     commissionPct: store.commissionPct, commissionAmount: money(subtotal * store.commissionPct / 100),
     status: 'recebido', createdAt: new Date().toISOString(),
-    paymentStatus: useMp ? 'aguardando_pix' : useCard ? 'aguardando_cartao' : 'na_entrega',
+    paymentStatus: useMp ? 'aguardando_pix' : 'aguardando_cartao',
   };
   state.orders.push(order);
   if (useMp || useCard) {
@@ -432,19 +440,19 @@ app.post('/api/orders', async (req, res) => {
           state.orders = state.orders.filter((o) => o.id !== order.id);
           await save();
           return res.status(402).json({ paymentStatus: 'pagamento_recusado',
-            error: 'Cartão recusado. Confere os dados ou tenta outro cartão, Pix ou pagar na entrega.' });
+            error: 'Cartão recusado. Confere os dados ou tenta outro cartão ou Pix.' });
         }
       }
     } catch (e) {
       state.orders = state.orders.filter((o) => o.id !== order.id);
       return res.status(502).json({ error: useCard
-        ? 'não consegui processar o cartão agora, tenta de novo ou paga no Pix/na entrega'
-        : 'não consegui gerar o Pix agora, tenta de novo ou paga na entrega' });
+        ? 'não consegui processar o cartão agora, tenta de novo ou paga no Pix'
+        : 'não consegui gerar o Pix agora, tenta de novo daqui a pouco' });
     }
   }
   await save();
   res.status(201).json({ order: panelOrder(order), storeWhatsapp: store.whatsapp,
-    storePixKey: (useMp || useCard) ? '' : store.pixKey,
+    storePixKey: '', // sem Pix manual: pagamento só dentro do app
     pix: order.mp && order.mp.method === 'pix' ? { qrCode: order.mp.qrCode, qrCodeBase64: order.mp.qrCodeBase64,
       ticketUrl: order.mp.ticketUrl, paymentStatus: order.paymentStatus } : null,
     card: order.mp && order.mp.method === 'card' ? { status: order.mp.status,
@@ -765,6 +773,7 @@ app.initDb = initDb;
 app.migrateShowcaseStores = migrateShowcaseStores; // teste da migração
 app.storeOpenNow = storeOpenNow; // teste do horário
 app.inOpeningHours = inOpeningHours;
+app.stateForTest = () => state; // só teste local: simular pedido antigo (sem rota HTTP)
 module.exports = app;
 if (require.main === module) {
   initDb().then(() => app.listen(process.env.PORT || 3000,
