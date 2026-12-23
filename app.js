@@ -102,7 +102,11 @@ async function initDb() {
   if (pool) {
     await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
     const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
-    if (rows.length) state = rows[0].data;
+    if (rows.length) { state = rows[0].data;
+      // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
+      if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
+        state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); await save();
+      } }
     else { state = seedState(); await save(); }
   } else state = seedState();
   return state;
