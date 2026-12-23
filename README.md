@@ -5,12 +5,13 @@ Dono: Wesley (Cumpadi). Ele cobra comissão % das lojas; o **SENSHI** fica no
 topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
 
 ## Telas
-- `/` — cliente: lojas, cardápio, carrinho, checkout (Pix, dinheiro, cartão
-  na entrega e cartão de crédito no app), taxa por bairro (Pindorama R$3,
-  Botafogo R$7, Santa Terezinha R$8, Bom Sucesso R$7). Ao enviar, o pedido
-  cai no painel da loja e o cliente pode confirmar no WhatsApp da loja. Se a
-  loja conectou o Mercado Pago, Pix e cartão de crédito (1x) são pagos dentro
-  do app, com confirmação automática e comissão já separada.
+- `/` — cliente: lojas, cardápio, carrinho, checkout **só Pix e cartão de
+  crédito no app** (sem dinheiro nem cartão na entrega — decisão do Wesley
+  em 2026-12-23, porque nesses a comissão não cai na hora), taxa por bairro
+  (Pindorama R$3, Botafogo R$7, Santa Terezinha R$8, Bom Sucesso R$7). Loja
+  sem Mercado Pago conectado aparece com "PAGAMENTO EM BREVE" e **não recebe
+  pedido** até conectar. Pedido pago cai no painel da loja e o cliente pode
+  confirmar no WhatsApp da loja.
 - `/loja` — painel da loja: pedidos, aceitar/recusar, etapas
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
   funcionamento, conectar/desconectar o Mercado Pago.
@@ -22,13 +23,16 @@ Começa só com o SENSHI real no topo (27 itens, comissão 0%).
 
 **Cadastro público de loja** (`/cadastrar`, botão "Cadastre sua loja" no
 site do cliente e no painel `/loja`): qualquer dono cadastra a própria
-loja sozinho — nome, categoria, nome do dono, WhatsApp, Pix opcional e
-senha do painel. Comissão padrão **10%**, informada na tela. A loja nasce
+loja sozinho — nome, categoria, nome do dono, WhatsApp e senha do painel.
+Comissão padrão **10%**, informada na tela, junto com o aviso de que
+pagamento é só Pix/cartão no app e que **conectar o Mercado Pago no painel
+(rápido, uma vez) é o que libera os pedidos**. A loja nasce
 **PENDENTE/EM BREVE**, sem receber pedido, até o Wesley aprovar em
 ADM → Lojas → **⏳ Aguardando aprovação** → **✅ Aprovar e ativar** (lá
-aparece nome e WhatsApp do dono pra chamar antes). Enquanto aguarda, o
-dono entra em `/loja` com a senha que criou, monta o cardápio (item,
-preço, foto por link) e conecta o Mercado Pago dele. Validação: nome
+aparece nome e WhatsApp do dono pra chamar antes) **e** o dono conectar o
+Mercado Pago. Enquanto aguarda, o dono entra em `/loja` com a senha que
+criou, monta o cardápio (item, preço, foto por link) e conecta o Mercado
+Pago dele. Validação: nome
 único, WhatsApp com DDD, senha mínima de 6; limite de 20 tentativas/hora
 por IP e teto de 100 lojas pendentes. Nome do dono só aparece no ADM.
 
@@ -89,10 +93,15 @@ senha que você definiu.
 Com a loja conectada, o cliente paga Pix ou cartão de crédito (1x) dentro do
 app e o Mercado Pago divide sozinho: a taxa dele sai primeiro da parte da
 loja e a comissão do Coruripe Food (`application_fee`, % da loja sobre os
-itens, sem a taxa de entrega) cai na conta do dono na hora. Loja sem conectar
-continua no Pix manual (chave da loja, comissão cobrada no fim do mês em
-ADM → Comissão: "Já caiu" × "Te deve") e **não** oferece cartão no app —
-comissão não depende de cobrar depois.
+itens, sem a taxa de entrega) cai na conta do dono na hora. **Loja sem
+conectar não recebe pedido** (aparece no app com "PAGAMENTO EM BREVE";
+servidor recusa com "essa loja ainda não liberou pagamento no app") e
+dinheiro/cartão na entrega foram removidos do checkout e recusados no
+servidor — comissão nunca depende de cobrar depois, porque dono enrola.
+Pedidos antigos nesses métodos continuam no painel/ADM/comissão ("Te deve")
+normalmente. No ADM, loja sem conexão ganha o selo "⚠️ SEM MERCADO PAGO —
+NÃO RECEBE PEDIDO"; no painel `/loja`, o card do Mercado Pago avisa que
+conectar é o que libera os pedidos (desconectar para de receber).
 
 **Cartão de crédito (Checkout Transparente + Card Payment Brick):** os campos
 seguros do Brick (SDK JS oficial do Mercado Pago) tokenizam o cartão no
@@ -145,13 +154,12 @@ validar com um pedido pequeno real antes de divulgar.
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
   pequena; se crescer muito, migrar pra tabelas separadas.
-- Pix/cartão dentro do app só pra loja conectada ao Mercado Pago (cartão
-  exige também `MP_PUBLIC_KEY`); sem conectar, pagamento é na entrega (Pix
-  direto pra chave da loja, dinheiro ou maquininha) e o app não confere esse
-  Pix no banco.
+- Pagamento **só Pix/cartão de crédito dentro do app**, e só pra loja
+  conectada ao Mercado Pago (cartão exige também `MP_PUBLIC_KEY`; sem ela,
+  cartão desativa e Pix segue). Sem conectar, a loja não recebe pedido.
 - Comissão calculada sobre os itens (sem taxa de entrega), pedidos não
-  recusados do mês; no Pix/cartão conectado ela já cai separada, no resto a
-  cobrança é manual (ADM mostra quanto cada loja deve). Pagamento recusado/
-  estornado não entra na comissão.
+  recusados do mês; no Pix/cartão ela já cai separada na hora ("Já caiu").
+  "Te deve" só resta de pedido antigo em dinheiro/cartão na entrega ou ainda
+  aguardando pagamento. Pagamento recusado/estornado não entra na comissão.
 - Sem notificação push: a loja vê o pedido com a página do painel aberta
   (atualiza sozinha a cada 15s) + confirmação no WhatsApp dela.
