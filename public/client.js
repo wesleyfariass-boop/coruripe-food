@@ -166,3 +166,30 @@ async function copyPix() {
   catch (e) { $('pixcode').select(); document.execCommand('copy'); toast('Código Pix copiado!'); }
 }
 load().catch((e) => toast(e.message));
+
+// ---------- instalar na tela inicial ----------
+(function instalarApp() {
+  if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) return;
+  if (localStorage.getItem('cf_instalar_nao')) return;
+  let promptNativo = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); promptNativo = e; mostrar(); });
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  function mostrar() {
+    if (document.getElementById('cf-instalar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'cf-instalar';
+    bar.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#1c1712;color:#fff;border:1px solid #e8b04b;border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5);font-family:inherit';
+    bar.innerHTML = '<img src="/images/icone-coruripe-180.png" alt="" style="width:48px;height:48px;border-radius:12px">'
+      + '<div style="flex:1"><b>Coruripe Food</b><br><small style="opacity:.85">'
+      + (ios ? 'Toca em Compartilhar e depois em Adicionar à Tela de Início' : 'Adiciona na tua tela inicial pra pedir rapidinho')
+      + '</small></div>'
+      + (ios ? '' : '<button id="cf-instalar-sim" style="background:#e8b04b;color:#0d0b09;border:0;border-radius:999px;padding:10px 16px;font-weight:700">Instalar</button>')
+      + '<button id="cf-instalar-nao" aria-label="Fechar" style="background:none;border:0;color:#fff;font-size:20px;padding:4px">✕</button>';
+    document.body.appendChild(bar);
+    const sim = document.getElementById('cf-instalar-sim');
+    if (sim) sim.onclick = async () => { if (promptNativo) { promptNativo.prompt(); await promptNativo.userChoice; } bar.remove(); };
+    document.getElementById('cf-instalar-nao').onclick = () => { localStorage.setItem('cf_instalar_nao', '1'); bar.remove(); };
+  }
+  if (ios) setTimeout(mostrar, 1500);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();
