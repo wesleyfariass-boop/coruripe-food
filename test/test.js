@@ -47,31 +47,46 @@ const mpMock = http.createServer((req, res) => {
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
   try {
-    // migração do banco antigo: exemplos saem, SENSHI/pedidos ficam, sem duplicar
+    // migração v2: exemplos e 4 vitrines intactas saem, SENSHI/pedidos ficam
     const senshiSentinel = { id: 'senshi', name: 'SENSHI', commissionPct: 0, mp: { accessToken: 'nao-mexer' } };
-    const oldState = { settings: {}, orders: [{ id: 'ped_antigo' }],
-      stores: [senshiSentinel,
-        { id: 'pizzaria-da-praca' }, { id: 'lanche-do-ze' }, { id: 'acai-pontal' }],
-      items: [{ id: 'x', storeId: 'pizzaria-da-praca' }, { id: 'y', storeId: 'senshi' }] };
+    const vitrineStore = (id) => ({ id, pendingOwner: true, open: false, pixKey: '' });
+    const oldState = { settings: { showcaseStoresVersion: 1 }, orders: [{ id: 'ped_antigo', storeId: 'senshi' }],
+      stores: [senshiSentinel, vitrineStore('garota-do-atlantico'), vitrineStore('daruma'),
+        vitrineStore('panificacao-doce-mel'), vitrineStore('jo-burgerr')],
+      items: [{ id: 'x', storeId: 'daruma' }, { id: 'y', storeId: 'senshi' }] };
     assert.strictEqual(app.migrateShowcaseStores(oldState), true);
     assert.strictEqual(oldState.stores[0], senshiSentinel, 'SENSHI intocado na migração');
-    assert.deepStrictEqual(oldState.orders, [{ id: 'ped_antigo' }]);
-    assert.deepStrictEqual(oldState.stores.map((x) => x.id),
-      ['senshi', 'garota-do-atlantico', 'daruma', 'panificacao-doce-mel', 'jo-burgerr']);
-    assert.ok(!oldState.items.some((i) => i.storeId === 'pizzaria-da-praca'));
+    assert.deepStrictEqual(oldState.orders, [{ id: 'ped_antigo', storeId: 'senshi' }]);
+    assert.deepStrictEqual(oldState.stores.map((x) => x.id), ['senshi'], 'só SENSHI depois da v2');
+    assert.deepStrictEqual(oldState.items.map((i) => i.id), ['y'], 'itens das vitrines saem');
+    assert.strictEqual(oldState.settings.showcaseStoresVersion, 2);
     assert.strictEqual(app.migrateShowcaseStores(oldState), false, 'migração roda uma vez só');
-    assert.strictEqual(oldState.stores.length, 5);
+    // banco pré-v1 (só exemplos): exemplos saem e vitrine NÃO volta
+    const preV1 = { settings: {}, orders: [],
+      stores: [{ id: 'senshi' }, { id: 'pizzaria-da-praca' }, { id: 'lanche-do-ze' }, { id: 'acai-pontal' }],
+      items: [{ id: 'x', storeId: 'pizzaria-da-praca' }] };
+    assert.strictEqual(app.migrateShowcaseStores(preV1), true);
+    assert.deepStrictEqual(preV1.stores.map((x) => x.id), ['senshi']);
+    assert.strictEqual(preV1.items.length, 0);
+    // vitrine ativada/conectada/com Pix virou loja real: NÃO apaga
+    const activated = { settings: { showcaseStoresVersion: 1 }, orders: [],
+      stores: [{ id: 'senshi' },
+        { id: 'daruma', pendingOwner: false, open: true },
+        { id: 'jo-burgerr', pendingOwner: true, mp: { accessToken: 'tok' } },
+        { id: 'panificacao-doce-mel', pendingOwner: true, pixKey: 'chave' },
+        vitrineStore('garota-do-atlantico')],
+      items: [{ id: 'a', storeId: 'daruma' }, { id: 'b', storeId: 'garota-do-atlantico' }] };
+    assert.strictEqual(app.migrateShowcaseStores(activated), true);
+    assert.deepStrictEqual(activated.stores.map((x) => x.id),
+      ['senshi', 'daruma', 'jo-burgerr', 'panificacao-doce-mel'], 'ativada/conectada/com Pix fica');
+    assert.deepStrictEqual(activated.items.map((i) => i.id), ['a']);
 
     let r = await call('/api/health'); assert.strictEqual(r.body.ok, true);
     r = await call('/api/stores');
     assert.strictEqual(r.body[0].id, 'senshi', 'SENSHI no topo');
     assert.strictEqual(r.body[0].commissionPct, 0);
     assert.strictEqual(r.body.filter((s) => s.isExample).length, 0, 'sem lojas de exemplo');
-    const vitrine = r.body.filter((s) => s.pendingOwner);
-    assert.deepStrictEqual(vitrine.map((s) => s.id),
-      ['garota-do-atlantico', 'daruma', 'panificacao-doce-mel', 'jo-burgerr'], '4 lojas reais em vitrine');
-    assert.ok(vitrine.every((s) => !s.open && s.commissionPct === 10 && !s.pixKey && !s.mpConnected),
-      'vitrine fechada, comissão 10%, sem Pix inventado e sem MP');
+    assert.deepStrictEqual(r.body.map((s) => s.id), ['senshi'], 'só o SENSHI no app');
     assert.ok(!JSON.stringify(r.body).includes('passwordHash'), 'hash de senha não vaza');
     r = await call('/api/stores/senshi/menu');
     assert.strictEqual(r.body.items.length, 27, 'cardápio SENSHI 27 itens');
@@ -95,28 +110,32 @@ const mpMock = http.createServer((req, res) => {
       payment: 'pix', items: [{ id: combo.id, qty: 1 }] }) });
     assert.strictEqual(r.status, 400);
 
-    // vitrine não recebe pedido antes de o dono aceitar/ativar
-    r = await call('/api/stores/daruma/menu');
-    const comboDaruma = r.body.items[0];
-    assert.strictEqual(comboDaruma.price, 38.90);
-    r = await call('/api/stores/garota-do-atlantico/menu');
-    assert.ok(r.body.items.every((i) => i.price === 0 && !i.available), 'Garota sem preço inventado');
+    // vitrine (pendingOwner) não recebe pedido antes de o dono aceitar/ativar
+    r = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'teste123' }) });
+    const adminH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/admin/stores', { method: 'POST', headers: adminH, body: JSON.stringify({
+      name: 'Vitrine Teste', category: 'Teste', whatsapp: '82966665555', commissionPct: 10,
+      pendingOwner: true, password: 'vitrine123' }) });
+    assert.strictEqual(r.status, 201); assert.strictEqual(r.body.pendingOwner, true);
+    assert.strictEqual(r.body.open, false, 'vitrine nasce fechada');
+    r = await call('/api/admin/stores/vitrine-teste/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Item Vitrine', price: 38.90, category: 'Combos' }) });
+    assert.strictEqual(r.status, 201);
+    const comboVitrine = r.body;
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-      storeId: 'daruma', customerName: 'Teste', whatsapp: '82999999999',
+      storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999',
       address: 'Rua B, 2', bairro: 'Santa Terezinha', payment: 'dinheiro', changeFor: 100,
-      items: [{ id: comboDaruma.id, qty: 2 }] }) });
+      items: [{ id: comboVitrine.id, qty: 2 }] }) });
     assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
 
     // ADM ativa a loja (dono aceitou): comissão 10% sobre subtotal, taxa 8
-    r = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'teste123' }) });
-    const adminH = { Authorization: 'Bearer ' + r.body.token };
-    r = await call('/api/admin/stores/daruma', { method: 'PATCH', headers: adminH,
+    r = await call('/api/admin/stores/vitrine-teste', { method: 'PATCH', headers: adminH,
       body: JSON.stringify({ pendingOwner: false, open: true }) });
     assert.strictEqual(r.body.pendingOwner, false); assert.strictEqual(r.body.open, true);
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-      storeId: 'daruma', customerName: 'Teste', whatsapp: '82999999999',
+      storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999',
       address: 'Rua B, 2', bairro: 'Santa Terezinha', payment: 'dinheiro', changeFor: 100,
-      items: [{ id: comboDaruma.id, qty: 2 }] }) });
+      items: [{ id: comboVitrine.id, qty: 2 }] }) });
     assert.strictEqual(r.status, 201, JSON.stringify(r.body));
     assert.strictEqual(r.body.order.subtotal, 77.80);
     assert.strictEqual(r.body.order.total, 85.80);
@@ -146,16 +165,74 @@ const mpMock = http.createServer((req, res) => {
       body: JSON.stringify({ name: 'Pastel de Carne', price: 12, category: 'Pastéis' }) });
     assert.strictEqual(r.status, 201);
     r = await call('/api/admin/commission', { headers: adminH });
-    const pizz = r.body.rows.find((x) => x.storeId === 'daruma');
+    const pizz = r.body.rows.find((x) => x.storeId === 'vitrine-teste');
     assert.strictEqual(pizz.commissionDue, 7.78); assert.strictEqual(pizz.sales, 77.80);
     assert.strictEqual(r.body.rows.find((x) => x.storeId === 'senshi').commissionDue, 0);
-    assert.strictEqual(r.body.rows.find((x) => x.storeId === 'garota-do-atlantico').pendingOwner, true);
+    assert.strictEqual(r.body.rows.find((x) => x.storeId === 'vitrine-teste').pendingOwner, false);
     assert.strictEqual(r.body.totalDue, 7.78);
     // SENSHI não pode ser apagado; loja teste pode
     r = await call('/api/admin/stores/senshi', { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 400);
     r = await call('/api/admin/stores/pastelaria-teste', { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 200);
+
+    // ---------- cadastro público de loja (dono cadastra sozinho) ----------
+    const signup = (body) => call('/api/stores/signup', { method: 'POST', body: JSON.stringify(body) });
+    r = await signup({ name: 'Lanchonete Nova', ownerName: 'Maria', whatsapp: '123', password: 'maria123' });
+    assert.strictEqual(r.status, 400, 'WhatsApp inválido recusado');
+    r = await signup({ name: 'Lanchonete Nova', ownerName: 'Maria', whatsapp: '82988887777', password: '123' });
+    assert.strictEqual(r.status, 400, 'senha curta recusada');
+    r = await signup({ name: 'SENSHI', ownerName: 'Maria', whatsapp: '82988887777', password: 'maria123' });
+    assert.strictEqual(r.status, 409, 'nome repetido recusado');
+    r = await signup({ name: 'Lanchonete Nova', category: 'Lanches', ownerName: 'Maria Dona',
+      whatsapp: '82 98888-7777', password: 'maria123' });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.store.pendingOwner, true, 'nasce pendente/EM BREVE');
+    assert.strictEqual(r.body.store.open, false);
+    assert.strictEqual(r.body.store.commissionPct, 10, 'comissão padrão 10%');
+    assert.strictEqual(r.body.store.whatsapp, '5582988887777', 'WhatsApp normalizado com 55');
+    assert.ok(r.body.token, 'dono já entra logado no painel');
+    assert.ok(!JSON.stringify(r.body).includes('Maria Dona'), 'nome do dono não vaza no público');
+    const ownerH = { Authorization: 'Bearer ' + r.body.token };
+    // aparece no cliente como EM BREVE, sem nome do dono; no ADM, com dono
+    r = await call('/api/stores');
+    const pub = r.body.find((x) => x.id === 'lanchonete-nova');
+    assert.ok(pub && pub.pendingOwner && !('ownerName' in pub), 'cliente vê EM BREVE sem dono');
+    r = await call('/api/admin/stores', { headers: adminH });
+    assert.strictEqual(r.body.find((x) => x.id === 'lanchonete-nova').ownerName, 'Maria Dona',
+      'ADM vê nome do dono pra aprovar/chamar');
+    // dono monta cardápio aguardando aprovação; não mexe em item de outra loja
+    r = await call('/api/panel/items', { method: 'POST', headers: ownerH, body: JSON.stringify({
+      name: 'X-Burguer', price: 25, category: 'Lanches' }) });
+    assert.strictEqual(r.status, 201); const xburguer = r.body.id;
+    r = await call('/api/panel/items/' + combo.id, { method: 'PATCH', headers: ownerH,
+      body: JSON.stringify({ price: 1 }) });
+    assert.strictEqual(r.status, 403, 'dono não mexe em item do SENSHI');
+    // login com a senha que ele criou funciona
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'lanchonete-nova', password: 'maria123' }) });
+    assert.strictEqual(r.status, 200);
+    // pendente NÃO recebe pedido nem abre sozinha
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'lanchonete-nova', customerName: 'Teste', whatsapp: '82999999999',
+      address: 'Rua E, 5', bairro: 'Pindorama', payment: 'dinheiro',
+      items: [{ id: xburguer, qty: 2 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: ownerH,
+      body: JSON.stringify({ open: true }) });
+    assert.strictEqual(r.status, 403, 'dono não se ativa sozinho');
+    // Wesley aprova no ADM -> recebe pedido com comissão 10%
+    r = await call('/api/admin/stores/lanchonete-nova', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ pendingOwner: false, open: true }) });
+    assert.strictEqual(r.body.pendingOwner, false); assert.strictEqual(r.body.open, true);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'lanchonete-nova', customerName: 'Teste', whatsapp: '82999999999',
+      address: 'Rua E, 5', bairro: 'Pindorama', payment: 'dinheiro',
+      items: [{ id: xburguer, qty: 2 }] }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.order.subtotal, 50);
+    assert.strictEqual(r.body.order.total, 53);
+    assert.strictEqual(r.body.order.commissionAmount, 5, 'comissão 10% do cadastro público');
 
     // ---------- Mercado Pago split 1:1 (mock, sem rede real) ----------
     // loja nova 10% + item R$50, login dela, conectar via OAuth
@@ -249,8 +326,8 @@ const mpMock = http.createServer((req, res) => {
     // loja NÃO conectada: Pix manual antigo, sem chamar o Mercado Pago
     const paymentsBefore = mpCalls.filter((c) => c.url === '/v1/payments').length;
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-      storeId: 'daruma', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua D, 4',
-      bairro: 'Pindorama', payment: 'pix', items: [{ id: comboDaruma.id, qty: 1 }] }) });
+      storeId: 'vitrine-teste', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua D, 4',
+      bairro: 'Pindorama', payment: 'pix', items: [{ id: comboVitrine.id, qty: 1 }] }) });
     assert.strictEqual(r.status, 201);
     assert.strictEqual(r.body.order.paymentStatus, 'na_entrega');
     assert.strictEqual(r.body.pix, null);
