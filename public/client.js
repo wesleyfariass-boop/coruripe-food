@@ -10,10 +10,15 @@ const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
 async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
 
+const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱' };
+const CAT_FOTO = { Japonesa: '/images/senshi/combo02.jpg', Sushi: '/images/senshi/combo02.jpg' };
 async function load() {
   [stores, bairros] = await Promise.all([api('/api/stores'), api('/api/bairros')]);
   const cats = ['Todos', ...new Set(stores.map((s) => s.category))];
-  $('chips').innerHTML = cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join('');
+  $('chips').innerHTML = cats.map((c) => `<button class="cat ${c === cat ? 'on' : ''}" onclick="setCat('${esc(c)}')">
+    <span class="circulo">${CAT_FOTO[c] ? `<img src="${CAT_FOTO[c]}" alt="">` : esc(CAT_EMOJI[c] || '🍽️')}</span>${esc(c)}</button>`).join('');
+  const addr = saved.address ? `📍 ${saved.address}${saved.bairro ? ', ' + saved.bairro : ''}` : '📍 Entregar em Coruripe / Pindorama, AL';
+  if ($('topoAddr')) $('topoAddr').textContent = addr;
   renderStores(); renderCartbar();
 }
 function setCat(c) { cat = c; load(); }
@@ -22,11 +27,19 @@ function renderStores() {
   const list = stores.filter((s) => (cat === 'Todos' || s.category === cat)
     && (s.name + s.category + s.description).toLowerCase().includes(q));
   $('stores').innerHTML = list.length ? list.map((s) => `
-    <div class="store ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
-      ${s.image ? `<img src="${esc(s.image)}" alt="">` : `<div class="emoji">${esc(s.emoji || '🍽️')}</div>`}
-      <div><h3>${esc(s.name)}${s.pendingOwner ? '<span class="badge">EM BREVE</span>' : s.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</h3>
-      <p>${esc(s.description || s.category)}</p>
-      <div class="meta">${s.rating ? '★ ' + s.rating + ' • ' : ''}🕐 ${esc(s.hours || s.deliveryTime)}${s.pendingOwner ? ' • <b>Pedidos em breve</b>' : s.open ? '' : ' • <b>Fechada agora</b>'}</div></div>
+    <div class="loja-card ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
+      <div class="loja-foto">${s.image ? `<img src="${esc(s.image)}" alt="">` : esc(s.emoji || '🍽️')}
+        ${s.pendingOwner ? '<span class="selo breve">EM BREVE</span>' : s.isExample ? '<span class="selo breve">EXEMPLO</span>' : s.open ? '<span class="selo">Aberta agora</span>' : '<span class="selo fechada">Fechada agora</span>'}
+      </div>
+      <div class="loja-info">
+        <h3>${esc(s.name)}</h3>
+        <p>${esc(s.description || s.category)}</p>
+        <div class="loja-meta">
+          ${s.rating ? `<span class="nota">★ ${s.rating}</span>` : ''}
+          <span class="tempo">🕐 ${esc(s.hours || s.deliveryTime)}</span>
+          <span class="taxa">${s.pendingOwner ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
+        </div>
+      </div>
     </div>`).join('') : '<div class="empty">Nenhuma loja encontrada.</div>';
 }
 async function openStore(id) {
@@ -74,6 +87,8 @@ function renderCartbar() {
   const bar = $('cartbar');
   bar.style.display = count ? 'block' : 'none';
   bar.textContent = `Ver carrinho (${count}) • ${brl(subtotal)}`;
+  const tc = $('topoCart');
+  if (tc) tc.innerHTML = '🛒' + (count ? `<span class="bolha">${count}</span>` : '');
 }
 function setPayment(p) { payment = p; openCheckout(true); }
 function openCheckout(keep) {
@@ -179,12 +194,12 @@ load().catch((e) => toast(e.message));
     if (document.getElementById('cf-instalar')) return;
     const bar = document.createElement('div');
     bar.id = 'cf-instalar';
-    bar.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#1c1712;color:#fff;border:1px solid #e8b04b;border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5);font-family:inherit';
+    bar.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#191919;color:#fff;border:1px solid #e4002b;border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5);font-family:inherit';
     bar.innerHTML = '<img src="/images/icone-coruripe-180.png" alt="" style="width:48px;height:48px;border-radius:12px">'
       + '<div style="flex:1"><b>Coruripe Food</b><br><small style="opacity:.85">'
       + (ios ? 'Toca em Compartilhar e depois em Adicionar à Tela de Início' : 'Adiciona na tua tela inicial pra pedir rapidinho')
       + '</small></div>'
-      + (ios ? '' : '<button id="cf-instalar-sim" style="background:#e8b04b;color:#0d0b09;border:0;border-radius:999px;padding:10px 16px;font-weight:700">Instalar</button>')
+      + (ios ? '' : '<button id="cf-instalar-sim" style="background:#e4002b;color:#fff;border:0;border-radius:999px;padding:10px 16px;font-weight:700">Instalar</button>')
       + '<button id="cf-instalar-nao" aria-label="Fechar" style="background:none;border:0;color:#fff;font-size:20px;padding:4px">✕</button>';
     document.body.appendChild(bar);
     const sim = document.getElementById('cf-instalar-sim');

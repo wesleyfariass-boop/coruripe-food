@@ -1,0 +1,94 @@
+/* Coruripe Food — cliente: topo vermelho, fundo claro (estilo app de delivery) */
+:root{--vermelho:#e4002b;--vermelho2:#b80022;--ink:#191919;--mut:#6f6f6f;--fundo:#f7f7f7;--verde:#0a9d58}
+body.cliente{background:var(--fundo);color:var(--ink);padding-bottom:110px}
+body.cliente a{color:var(--vermelho)}
+
+/* topo vermelho */
+.topo{background:linear-gradient(180deg,#f4002f,var(--vermelho) 55%,var(--vermelho2));color:#fff;padding:18px 18px 34px;border-radius:0 0 26px 26px}
+.topo-linha{display:flex;align-items:center;gap:10px}
+.topo-logo{width:46px;height:46px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-weight:900;color:var(--vermelho);font-size:17px;flex:0 0 auto;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.topo-end{flex:1;min-width:0}
+.topo-nome{font-size:21px;font-weight:900;letter-spacing:.2px;line-height:1.1}
+.topo-nome span{font-style:italic;font-family:Georgia,serif}
+.topo-addr{font-size:13px;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.topo-icone{width:42px;height:42px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:19px;cursor:pointer;flex:0 0 auto;display:flex;align-items:center;justify-content:center;text-decoration:none;position:relative}
+.topo-icone .bolha{position:absolute;top:-3px;right:-3px;background:#fff;color:var(--vermelho);font-size:11px;font-weight:900;min-width:18px;height:18px;border-radius:999px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.busca{margin-top:16px;background:#fff;border-radius:999px;display:flex;align-items:center;gap:8px;padding:0 18px;box-shadow:0 8px 22px rgba(0,0,0,.16)}
+.busca span{font-size:18px;color:#999}
+.busca input{border:0;background:none;color:var(--ink);padding:15px 0;font-size:16px;margin:0}
+.busca input:focus{outline:none}
+
+/* faixa branca sobre o topo */
+.faixa{margin:-20px 18px 0;background:#fff;border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.10);display:flex;padding:14px 6px;position:relative;z-index:2}
+.faixa div{flex:1;text-align:center;font-size:13.5px;font-weight:700}
+.faixa div+div{border-left:1px solid #eee}
+.faixa small{display:block;color:var(--mut);font-weight:500;font-size:12px;margin-top:2px}
+
+/* categorias em círculos */
+.cats{display:flex;gap:14px;overflow-x:auto;padding:18px 18px 6px;scrollbar-width:none}
+.cats::-webkit-scrollbar{display:none}
+.cat{flex:0 0 auto;width:72px;background:none;border:0;cursor:pointer;text-align:center;color:var(--ink);font-size:13px;font-weight:600;padding:0}
+.cat .circulo{width:66px;height:66px;margin:0 auto 7px;border-radius:50%;background:#fff;border:2px solid #f0f0f0;display:flex;align-items:center;justify-content:center;font-size:32px;box-shadow:0 4px 12px rgba(0,0,0,.06);overflow:hidden}
+.cat .circulo img{width:100%;height:100%;object-fit:cover}
+.cat.on{color:var(--vermelho)}
+.cat.on .circulo{border-color:var(--vermelho);box-shadow:0 6px 16px rgba(228,0,43,.25)}
+
+/* banner cadastrar loja */
+.banner-loja{display:flex;align-items:center;gap:14px;margin:16px 18px 4px;background:linear-gradient(120deg,#191919,#3a3a3a);color:#fff;border-radius:20px;padding:16px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(0,0,0,.18)}
+.banner-loja .emoji{font-size:34px}
+.banner-loja b{font-size:16.5px;display:block}
+.banner-loja small{opacity:.85;font-size:13px}
+.banner-loja .seta{margin-left:auto;background:var(--vermelho);width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;flex:0 0 auto}
+
+body.cliente h2{font-size:20px;font-weight:900;margin:20px 18px 12px}
+
+/* cards grandes de loja */
+.loja-card{background:#fff;border-radius:22px;margin:0 18px 16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.08);cursor:pointer}
+.loja-card:active{transform:scale(.995)}
+.loja-foto{height:168px;background:#ffe9ec;position:relative;display:flex;align-items:center;justify-content:center;font-size:74px}
+.loja-foto img{width:100%;height:100%;object-fit:cover;display:block}
+.loja-foto .selo{position:absolute;top:12px;left:12px;background:var(--verde);color:#fff;font-size:12px;font-weight:800;padding:5px 11px;border-radius:999px}
+.loja-foto .selo.breve{background:#191919}
+.loja-foto .selo.fechada{background:#8a8a8a}
+.loja-info{padding:14px 16px 16px}
+.loja-info h3{font-size:19px;font-weight:900}
+.loja-info p{color:var(--mut);font-size:13.5px;margin:3px 0 8px}
+.loja-meta{display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;font-weight:700}
+.loja-meta .nota{color:#f5a623}
+.loja-meta .tempo,.loja-meta .taxa{color:var(--mut);font-weight:600}
+
+/* cardápio / itens no tema claro */
+body.cliente .back{color:var(--vermelho);font-weight:800;padding:18px 18px 0}
+body.cliente #menu header{padding:10px 18px 4px}
+body.cliente #menu .logo{color:var(--ink)}
+body.cliente #menu .sub{color:var(--mut)}
+body.cliente .item{background:#fff;border:1px solid #f0f0f0;border-radius:20px;box-shadow:0 6px 18px rgba(0,0,0,.06);padding:12px}
+body.cliente .item p{color:var(--mut)}
+body.cliente .price{color:var(--verde);font-size:17px}
+body.cliente .add{background:var(--vermelho);color:#fff;border-radius:999px;padding:11px 18px;box-shadow:0 6px 16px rgba(228,0,43,.30)}
+body.cliente .qty button{background:#fff;border:1.5px solid #eee;color:var(--vermelho);font-weight:900;border-radius:50%}
+body.cliente .badge{background:#ffe9ec;color:var(--vermelho)}
+body.cliente .muted{color:var(--mut)}
+body.cliente .empty{color:var(--mut)}
+
+/* checkout */
+body.cliente .sheet{background:rgba(0,0,0,.55)}
+body.cliente .sheet .box{background:#fff;color:var(--ink)}
+body.cliente input,body.cliente select,body.cliente textarea{background:#fafafa;border:1.5px solid #eee;color:var(--ink);border-radius:14px}
+body.cliente input:focus,body.cliente select:focus,body.cliente textarea:focus{outline:2px solid var(--vermelho)}
+body.cliente label{color:var(--mut)}
+body.cliente .line.total{border-top-color:#eee}
+body.cliente .btn{background:var(--vermelho);color:#fff;border-radius:999px;box-shadow:0 8px 20px rgba(228,0,43,.28)}
+body.cliente .btn.ghost{background:#fff;color:var(--ink);border:1.5px solid #eee;box-shadow:none}
+body.cliente .btn.green{background:var(--verde);color:#fff}
+body.cliente .pay button{background:#fafafa;border:1.5px solid #eee;color:var(--ink);border-radius:14px}
+body.cliente .pay button.on{border-color:var(--vermelho);color:var(--vermelho)}
+body.cliente .cartbar{background:var(--vermelho);color:#fff;border-radius:999px;bottom:84px;box-shadow:0 12px 28px rgba(228,0,43,.40)}
+body.cliente .toast{background:#191919;border:0;color:#fff;bottom:150px}
+
+/* navegação inferior */
+.nav-inferior{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;width:min(524px,calc(100% - 28px));background:#fff;border-radius:999px;box-shadow:0 12px 32px rgba(0,0,0,.16);display:flex;padding:8px;z-index:25}
+.nav-inferior a,.nav-inferior button{flex:1;background:none;border:0;text-decoration:none;color:#8a8a8a;font-size:11.5px;font-weight:700;text-align:center;cursor:pointer;padding:6px 0 4px;border-radius:999px;font-family:inherit}
+.nav-inferior .ico{display:block;font-size:21px;line-height:1.15}
+.nav-inferior .ativo{background:var(--vermelho);color:#fff}
+.rodape{text-align:center;margin:22px 18px 8px;color:var(--mut);font-size:14px}

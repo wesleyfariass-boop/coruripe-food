@@ -2,21 +2,45 @@
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coruripe Food — delivery de Coruripe e Pindorama</title>
-<link rel="stylesheet" href="/styles.css"><link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png"></head>
-<body>
+<meta name="theme-color" content="#e4002b">
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/cliente.css"><link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png"></head>
+<body class="cliente">
 <div id="home">
-  <header><div class="logo">Coruripe <span>Food</span></div>
-  <div class="sub">📍 Entregar em Coruripe / Pindorama, AL</div></header>
-  <div class="search"><input id="q" placeholder="Buscar loja ou comida..." oninput="renderStores()"></div>
-  <a href="/cadastrar" style="text-decoration:none"><button class="btn" style="margin:4px 18px 10px;width:calc(100% - 36px)">🏪 Tem loja? Cadastre sua loja grátis</button></a>
-  <div class="chips" id="chips"></div>
+  <div class="topo">
+    <div class="topo-linha">
+      <div class="topo-logo">CF</div>
+      <div class="topo-end">
+        <div class="topo-nome">Coruripe <span>Food</span></div>
+        <div class="topo-addr" id="topoAddr">📍 Entregar em Coruripe / Pindorama, AL</div>
+      </div>
+      <a class="topo-icone" href="/loja" aria-label="Painel da loja">🧾</a>
+      <button class="topo-icone" id="topoCart" onclick="openCheckout()" aria-label="Carrinho">🛒</button>
+    </div>
+    <div class="busca"><span>🔍</span><input id="q" placeholder="Buscar loja ou comida..." oninput="renderStores()"></div>
+  </div>
+  <div class="faixa">
+    <div>🏪 Lojas da cidade<small>Coruripe e Pindorama</small></div>
+    <div>⚡ Pix no app<small>paga e a loja recebe na hora</small></div>
+  </div>
+  <div class="cats" id="chips"></div>
+  <a class="banner-loja" href="/cadastrar">
+    <span class="emoji">🏪</span>
+    <span><b>Tem loja? Cadastre sua loja grátis</b><small>Sem mensalidade — só paga quando vender</small></span>
+    <span class="seta">›</span>
+  </a>
   <h2>Lojas em destaque</h2>
   <div id="stores"></div>
-  <p class="muted" style="text-align:center;margin:20px">É dono de loja? <a href="/cadastrar">Cadastre sua loja</a> • <a href="/loja">Painel da loja</a></p>
+  <p class="rodape">É dono de loja? <a href="/cadastrar">Cadastre sua loja</a> • <a href="/loja">Painel da loja</a></p>
 </div>
 <div id="menu" style="display:none"></div>
 <button class="cartbar" id="cartbar" onclick="openCheckout()"></button>
 <div class="sheet" id="sheet"><div class="box" id="sheetbox"></div></div>
 <div class="toast" id="toast"></div>
+<nav class="nav-inferior">
+  <button class="ativo" onclick="back()"><span class="ico">🍽️</span>Início</button>
+  <button onclick="document.getElementById('q').focus();window.scrollTo(0,0)"><span class="ico">🔍</span>Buscar</button>
+  <button onclick="openCheckout()"><span class="ico">🛒</span>Carrinho</button>
+  <a href="/cadastrar"><span class="ico">🏪</span>Sua loja</a>
+</nav>
 <script src="/client.js"></script>
 </body></html>
