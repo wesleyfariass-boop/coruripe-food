@@ -8,22 +8,36 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
 - `/` — cliente: lojas, cardápio, carrinho, checkout (Pix/dinheiro/cartão na
   entrega), taxa por bairro (Pindorama R$3, Botafogo R$7, Santa Terezinha R$8,
   Bom Sucesso R$7). Ao enviar, o pedido cai no painel da loja e o cliente pode
-  confirmar no WhatsApp da loja.
+  confirmar no WhatsApp da loja. Se a loja conectou o Mercado Pago, o Pix é
+  pago dentro do app (QR + copia-e-cola, confirmação automática) e a comissão
+  já sai separada.
 - `/loja` — painel da loja: pedidos, aceitar/recusar, etapas
-  (preparando → saiu → entregue), abrir/fechar a loja.
+  (preparando → saiu → entregue), abrir/fechar a loja, conectar/desconectar
+  o Mercado Pago.
 - `/admin` — ADM do dono: cadastrar/editar/apagar loja, cardápio de cada loja,
   comissão %, pedidos de todas, **comissão do mês** (quanto cada loja deve),
   trocar senha do ADM.
 
-Começa com o SENSHI real (27 itens, WhatsApp 82 99111-6249, Pix mesmo número)
-+ 3 lojas de **exemplo** (Pizzaria da Praça, Lanche do Zé, Açaí Pontal, selo
-EXEMPLO, comissão 10%) pra trocar/apagar no ADM.
+Começa com o SENSHI real no topo (27 itens, comissão 0%) + 4 lojas reais
+em **vitrine** (Garota do Atlântico, Daruma, Panificação Doce Mel e
+Jô Burgerr, comissão proposta de 10%). Elas ainda **não autorizaram**
+entrar: ficam com selo EM BREVE no cliente e AGUARDANDO DONO no ADM,
+fechadas para pedidos, sem chave Pix e sem Mercado Pago conectado.
+Preços só entram quando achados em fonte pública; item sem preço público
+fica "preço a confirmar" e indisponível. Quando o dono aceitar, confirmar
+cardápio/preços/Pix/comissão, conectar o Mercado Pago dele em `/loja` e
+só então ativar em ADM → Lojas → **Ativar loja**. A migração do banco já
+no ar (tira as antigas lojas de exemplo) roda sozinha no primeiro acesso
+após o deploy, sem mexer no SENSHI nem nos pedidos.
 
 ## Senhas iniciais (trocar no primeiro uso!)
 - ADM: variável `ADMIN_PASSWORD` (padrão de código `coruripe123`) → trocar em
   ADM → Config.
 - SENSHI (painel da loja): `senshi123` → trocar em ADM → Lojas → Editar.
-- Lojas de exemplo: `loja123`. Loja nova: senha definida no cadastro.
+- Lojas em vitrine: senha inicial aleatória e descartada (ninguém conhece).
+  Antes de entregar o painel ao dono, definir uma nova em ADM → Lojas →
+  Editar → Nova senha da loja; o dono troca no primeiro uso. Loja nova
+  cadastrada no ADM: senha definida no cadastro.
 
 ## Rodar local
 ```
@@ -52,12 +66,48 @@ e senha da loja → **Cadastrar loja** → na loja, **Cardápio** → adicionar 
 itens com preço. A loja entra no app na hora; o dono dela usa `/loja` com a
 senha que você definiu.
 
+## Pagamento dividido — Mercado Pago (split 1:1)
+Com a loja conectada, o cliente paga o Pix dentro do app e o Mercado Pago
+divide sozinho: a taxa dele sai primeiro da parte da loja e a comissão do
+Coruripe Food (`application_fee`, % da loja sobre os itens, sem a taxa de
+entrega) cai na conta do dono na hora. Loja sem conectar continua no Pix
+manual (chave da loja, comissão cobrada no fim do mês em ADM → Comissão:
+"Já caiu" × "Te deve").
+
+### O que o Wesley precisa fazer (uma vez)
+1. Entrar em **Mercado Pago Developers** (mercadopago.com.br/developers) com a
+   conta dele → **Suas integrações** → **Criar aplicação**.
+2. Nome: `Coruripe Food`. Solução: **Pagamentos online**. Produto:
+   **Checkout API**. Modelo de integração: **Marketplace**. Criar.
+3. Na aplicação, editar e preencher a **Redirect URL** exatamente:
+   `https://coruripe-food.vercel.app/api/mp/callback`
+4. Em **Webhooks → Configurar notificações** (modo produção): URL
+   `https://coruripe-food.vercel.app/api/mp/webhook`, evento **Pagamentos**
+   (`payment`). Salvar e copiar a **chave secreta** gerada.
+5. Nas credenciais de **produção** da aplicação, pegar **Client ID** e
+   **Client Secret** e cadastrar na Vercel (Settings → Environment Variables
+   do projeto `coruripe-food`), junto com a chave do webhook:
+   - `MP_CLIENT_ID` = Client ID da aplicação
+   - `MP_CLIENT_SECRET` = Client Secret da aplicação
+   - `MP_WEBHOOK_SECRET` = chave secreta do webhook
+   (Nunca mandar esses valores no chat/WhatsApp; digitar direto na Vercel.)
+6. Redeploy na Vercel pra valer.
+7. Cada loja entra em `/loja` → **Conectar Mercado Pago** e autoriza com a
+   conta Mercado Pago dela (precisa ter **chave Pix cadastrada** na conta).
+   O SENSHI também pode conectar (comissão 0%: recebe o Pix no app sem taxa
+   de comissão). O token da loja vale 180 dias; o app renova sozinho com o
+   refresh token e, se vencer, é só conectar de novo no painel.
+8. Testar primeiro com um pedido pequeno de verdade e conferir a divisão no
+   extrato das duas contas antes de divulgar pras lojas.
+
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
   pequena; se crescer muito, migrar pra tabelas separadas.
-- Pagamento é na entrega (Pix direto pra loja); o app não processa pagamento
-  nem confere Pix no banco.
+- Pix dentro do app só pra loja conectada ao Mercado Pago (ver acima); sem
+  conectar, pagamento é na entrega (Pix direto pra chave da loja) e o app
+  não confere esse Pix no banco. Dinheiro/cartão continuam na entrega.
 - Comissão calculada sobre os itens (sem taxa de entrega), pedidos não
-  recusados do mês; cobrança é manual (mostra quanto cada loja deve).
+  recusados do mês; no Pix conectado ela já cai separada, no resto a
+  cobrança é manual (ADM mostra quanto cada loja deve).
 - Sem notificação push: a loja vê o pedido com a página do painel aberta
   (atualiza sozinha a cada 15s) + confirmação no WhatsApp dela.

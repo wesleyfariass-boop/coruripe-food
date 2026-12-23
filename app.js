@@ -54,31 +54,58 @@ function seedState() {
     image: m.image ? '/images/senshi/' + path.basename(m.image) : '',
     available: m.available !== false, sort: m.sort_order || 99,
   }));
-  const exemplo = (id, name, category, emoji, desc, menu) => ({
-    store: { id, name, category, emoji, description: desc, whatsapp: '', pixKey: '',
-      commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
-      isExample: true, open: true, sort: 10, passwordHash: sha('loja123') },
+  /* Lojas reais em vitrine: ainda NÃO autorizaram entrar. Ficam fechadas
+     (pendingOwner) até o dono aceitar, confirmar cardápio/preços/Pix,
+     conectar o Mercado Pago e o Wesley ativar no ADM. Sem chave Pix
+     inventada e sem foto de terceiro (só emoji). A senha inicial é
+     aleatória e descartada: o Wesley define uma nova no ADM antes de
+     entregar o painel ao dono, que deve trocá-la no primeiro uso.
+     Preço 0 + available:false = item conhecido, preço a confirmar. */
+  const vitrine = (id, name, category, emoji, desc, whatsapp, address, instagram, hours, sort, menu) => ({
+    store: { id, name, category, emoji, description: desc, whatsapp, pixKey: '',
+      address, instagram, hours, commissionPct: 10, deliveryTime: hours, rating: null, image: '',
+      isExample: false, pendingOwner: true, open: false, sort,
+      passwordHash: sha(crypto.randomBytes(32).toString('hex')) },
     items: menu.map((m, i) => ({ id: id + '_' + i, storeId: id, name: m[0], description: m[2] || '',
-      price: m[1], category: m[3] || 'Cardápio', image: '', available: true, sort: i + 1 })),
+      price: m[1], category: m[3] || 'Cardápio', image: '', available: m[1] > 0, sort: i + 1 })),
   });
   const ex = [
-    exemplo('pizzaria-da-praca', 'Pizzaria da Praça', 'Pizza', '🍕', 'Loja de exemplo — troque pelos dados reais no ADM.', [
-      ['Pizza Calabresa Grande', 45, 'Molho, muçarela, calabresa e cebola', 'Pizzas'],
-      ['Pizza Frango com Catupiry Grande', 48, 'Frango desfiado e catupiry', 'Pizzas'],
-      ['Pizza Mussarela Grande', 40, 'Muçarela, tomate e orégano', 'Pizzas'],
-      ['Refrigerante 1L', 10, '', 'Bebidas']]),
-    exemplo('lanche-do-ze', 'Lanche do Zé', 'Lanches', '🍔', 'Loja de exemplo — troque pelos dados reais no ADM.', [
-      ['X-Burger', 18, 'Pão, carne, queijo e salada', 'Lanches'],
-      ['X-Tudo', 25, 'Carne, ovo, bacon, queijo e salada', 'Lanches'],
-      ['Batata Frita', 15, 'Porção média', 'Porções'],
-      ['Suco Natural 400ml', 8, '', 'Bebidas']]),
-    exemplo('acai-pontal', 'Açaí Pontal', 'Açaí', '🫐', 'Loja de exemplo — troque pelos dados reais no ADM.', [
-      ['Açaí 300ml', 15, 'Com banana e granola', 'Açaí'],
-      ['Açaí 500ml', 20, 'Com banana, morango e leite ninho', 'Açaí'],
-      ['Açaí 700ml', 26, 'Completo', 'Açaí']]),
+    vitrine('garota-do-atlantico', 'Garota do Atlântico', 'Pizza', '🍕',
+      'Restaurante e pizzaria — AL-101, Coruripe • 11h às 23h',
+      '5582993736791', 'AL-101 / Rodovia Eng. Gutemberg Breda Neto, Coruripe - AL',
+      '@garotarestaurante_pizzaria', '11h–23h', 10, [
+        ['Pizza', 0, 'Sabores e preço a confirmar com a loja', 'Pizzas'],
+        ['Carne de Sol Completa', 0, 'Preço a confirmar com a loja', 'Pratos'],
+        ['Lasanha de Camarão', 0, 'Preço a confirmar com a loja', 'Massas'],
+        ['Filé com Fritas', 0, 'Preço a confirmar com a loja', 'Pratos'],
+        ['Salmão com Alcaparras', 0, 'Preço a confirmar com a loja', 'Pratos']]),
+    vitrine('daruma', 'Daruma', 'Japonesa', '🍣',
+      'Restaurante japonês — Rodovia Eng. Gutemberg Breda Neto (Posto BR) • 7h às 23h',
+      '5582991212699', 'Rodovia Eng. Gutemberg Breda Neto, conveniência do Posto BR, Coruripe - AL',
+      '@daruma_coruripe', '7h–23h', 20, [
+        ['Dinamite + Coca Lata', 38.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
+        ['Combinado 15 peças + Coca Lata', 58.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
+        ['Poke Havaí + Guaraná Lata', 59.90, 'Combo público do iFood — confirmar com a loja', 'Combos'],
+        ['Poke Beach + Guaraná Lata', 54.90, 'Combo público do iFood — confirmar com a loja', 'Combos']]),
+    vitrine('panificacao-doce-mel', 'Panificação Doce Mel', 'Padaria', '🍞',
+      'Padaria e pizzaria — em frente à Praça da Bíblia • 5h às 2h • delivery 16h às 2h (seg–sáb)',
+      '5582993482293', 'Rua D, 54, em frente à Praça da Bíblia, Coruripe - AL',
+      '@panificacaodocemel', '5h–2h', 30, [
+        ['Pizza G', 34.99, '4 sabores — confirmar sabores com a loja', 'Pizzas'],
+        ['Cuscuz com Carne Grelhada', 19.99, 'Confirmar acompanhamento com a loja', 'Pratos'],
+        ['Pão (promoção de sábado)', 0.40, 'Preço público de sábado — confirmar com a loja', 'Padaria']]),
+    vitrine('jo-burgerr', 'Jô Burgerr', 'Lanches', '🍔',
+      'Hamburgueria — Praça Dr. Lima Castro • 18h às 23h',
+      '5582993368163', 'Praça Dr. Lima Castro, Coruripe - AL',
+      '@jo.burgerr', '18h–23h', 40, [
+        ['Hambúrguer Artesanal', 0, 'Preço a confirmar com a loja', 'Hambúrgueres'],
+        ['Burgerr Mozão', 0, 'Cream cheese empanado com carne de sol e blend de 150g — preço a confirmar', 'Hambúrgueres'],
+        ['Mini Hambúrguer (3 de 90g)', 0, 'Havaiano, cheddar e sertão — preço a confirmar', 'Hambúrgueres'],
+        ['Sanduíche', 0, 'Preço a confirmar com a loja', 'Lanches'],
+        ['Batata Frita', 0, 'Preço a confirmar com a loja', 'Porções']]),
   ];
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD) },
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 1 },
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
@@ -91,6 +118,26 @@ function seedState() {
     orders: [],
     orderSeq: 0,
   };
+}
+
+/* Migração única do banco já no ar: tira as 3 lojas de exemplo e entra
+   com as 4 lojas reais em vitrine (fechadas, aguardando o dono). Não mexe
+   no SENSHI, nos pedidos nem em loja vitrine que já exista (preserva
+   senha, Mercado Pago conectado e edições do ADM). */
+function migrateShowcaseStores(s) {
+  s.settings = s.settings || {};
+  if ((s.settings.showcaseStoresVersion || 0) >= 1) return false;
+  const exampleIds = ['pizzaria-da-praca', 'lanche-do-ze', 'acai-pontal'];
+  s.stores = (s.stores || []).filter((x) => !exampleIds.includes(x.id));
+  s.items = (s.items || []).filter((x) => !exampleIds.includes(x.storeId));
+  const fresh = seedState();
+  for (const store of fresh.stores) {
+    if (store.id === 'senshi' || s.stores.some((x) => x.id === store.id)) continue;
+    s.stores.push(store);
+    s.items.push(...fresh.items.filter((x) => x.storeId === store.id));
+  }
+  s.settings.showcaseStoresVersion = 1;
+  return true;
 }
 
 // ---------- persistência ----------
@@ -107,10 +154,12 @@ async function initDb() {
     await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
     const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
     if (rows.length) { state = rows[0].data;
+      let dirty = migrateShowcaseStores(state);
       // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
       if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
-        state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); await save();
-      } }
+        state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
+      }
+      if (dirty) await save(); }
     else { state = seedState(); await save(); }
   } else state = seedState();
   return state;
@@ -215,6 +264,7 @@ app.post('/api/orders', async (req, res) => {
   const b = req.body || {};
   const store = findStore(b.storeId);
   if (!store) return res.status(404).json({ error: 'loja não encontrada' });
+  if (store.pendingOwner) return res.status(400).json({ error: 'loja em implantação — pedidos em breve' });
   if (!store.open) return res.status(400).json({ error: 'loja fechada agora' });
   if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
   if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
@@ -343,6 +393,8 @@ app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (s.pendingOwner && (req.body || {}).open)
+    return res.status(403).json({ error: 'loja aguardando ativação pelo dono do app' });
   s.open = !!(req.body || {}).open;
   await save();
   res.json(publicStore(s));
@@ -383,7 +435,9 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     whatsapp: String(b.whatsapp || '').replace(/\D/g, ''), pixKey: b.pixKey || '',
     commissionPct: Math.max(0, Math.min(50, Number(b.commissionPct) || 0)),
     deliveryTime: b.deliveryTime || '30-45 min', rating: null, image: b.image || '',
-    isExample: !!b.isExample, open: b.open !== false,
+    address: b.address || '', instagram: b.instagram || '', hours: b.hours || '',
+    isExample: !!b.isExample, pendingOwner: !!b.pendingOwner,
+    open: b.pendingOwner ? false : b.open !== false,
     sort: Number(b.sort) || 10, passwordHash: sha(b.password || 'loja123') };
   state.stores.push(store);
   await save();
@@ -393,12 +447,14 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   const s = findStore(req.params.id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const b = req.body || {};
-  for (const k of ['name', 'category', 'emoji', 'description', 'pixKey', 'deliveryTime', 'image'])
+  for (const k of ['name', 'category', 'emoji', 'description', 'pixKey', 'deliveryTime', 'image', 'address', 'instagram', 'hours'])
     if (b[k] !== undefined) s[k] = String(b[k]).slice(0, 200);
   if (b.whatsapp !== undefined) s.whatsapp = String(b.whatsapp).replace(/\D/g, '');
   if (b.commissionPct !== undefined) s.commissionPct = Math.max(0, Math.min(50, Number(b.commissionPct) || 0));
   if (b.isExample !== undefined) s.isExample = !!b.isExample;
-  if (b.open !== undefined) s.open = !!b.open;
+  if (b.pendingOwner !== undefined) s.pendingOwner = !!b.pendingOwner;
+  if (s.pendingOwner) s.open = false;
+  else if (b.open !== undefined) s.open = !!b.open;
   if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
   if (b.password) s.passwordHash = sha(b.password);
   await save();
@@ -455,7 +511,7 @@ app.get('/api/admin/commission', needAdmin, (req, res) => {
       && o.createdAt.startsWith(month) && o.status !== 'recusado');
     const received = orders.filter((o) => o.mp && o.paymentStatus === 'pago');
     const due = orders.filter((o) => !(o.mp && o.paymentStatus === 'pago'));
-    return { storeId: s.id, storeName: s.name, isExample: s.isExample,
+    return { storeId: s.id, storeName: s.name, isExample: s.isExample, pendingOwner: !!s.pendingOwner,
       commissionPct: s.commissionPct, orders: orders.length,
       mpConnected: !!(s.mp && s.mp.accessToken),
       sales: money(orders.reduce((a, o) => a + o.subtotal, 0)),
@@ -481,6 +537,7 @@ app.get('/loja', (req, res) => res.sendFile(path.join(__dirname, 'public', 'loja
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.initDb = initDb;
+app.migrateShowcaseStores = migrateShowcaseStores; // teste da migração
 module.exports = app;
 if (require.main === module) {
   initDb().then(() => app.listen(process.env.PORT || 3000,
