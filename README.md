@@ -12,8 +12,8 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   pago dentro do app (QR + copia-e-cola, confirmação automática) e a comissão
   já sai separada.
 - `/loja` — painel da loja: pedidos, aceitar/recusar, etapas
-  (preparando → saiu → entregue), abrir/fechar a loja, conectar/desconectar
-  o Mercado Pago.
+  (preparando → saiu → entregue), abrir/fechar a loja, horário de
+  funcionamento, conectar/desconectar o Mercado Pago.
 - `/admin` — ADM do dono: cadastrar/editar/apagar loja, cardápio de cada loja,
   comissão %, pedidos de todas, **comissão do mês** (quanto cada loja deve),
   trocar senha do ADM.
@@ -31,6 +31,16 @@ dono entra em `/loja` com a senha que criou, monta o cardápio (item,
 preço, foto por link) e conecta o Mercado Pago dele. Validação: nome
 único, WhatsApp com DDD, senha mínima de 6; limite de 20 tentativas/hora
 por IP e teto de 100 lojas pendentes. Nome do dono só aparece no ADM.
+
+**Horário de funcionamento** (opcional, no cadastro e no painel `/loja` →
+🕐 Horário de funcionamento): abre às HH:MM e fecha às HH:MM, todo dia,
+fuso America/Maceio — pode virar a madrugada (ex.: 18:00–02:00). Com
+horário, a loja abre/fecha sozinha e o cliente vê "Fechada agora — abre
+às HH:MM" fora dele. O botão abrir/fechar do painel **manda mais que o
+horário**: fechou na mão, fica fechada até abrir de novo (ou tocar em
+"Voltar ao horário automático"); abriu na mão fora do horário, recebe
+pedido. Salvar um horário novo volta ao automático. Sem horário, vale só
+o botão manual, como sempre foi (o SENSHI continua assim até definir um).
 
 O Wesley também cadastra manual no ADM → Lojas → botão grande
 **➕ Cadastrar loja** no topo (nome, categoria, dono, WhatsApp, Pix,
