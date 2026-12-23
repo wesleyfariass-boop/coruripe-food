@@ -18,26 +18,35 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   comissão %, pedidos de todas, **comissão do mês** (quanto cada loja deve),
   trocar senha do ADM.
 
-Começa com o SENSHI real no topo (27 itens, comissão 0%) + 4 lojas reais
-em **vitrine** (Garota do Atlântico, Daruma, Panificação Doce Mel e
-Jô Burgerr, comissão proposta de 10%). Elas ainda **não autorizaram**
-entrar: ficam com selo EM BREVE no cliente e AGUARDANDO DONO no ADM,
-fechadas para pedidos, sem chave Pix e sem Mercado Pago conectado.
-Preços só entram quando achados em fonte pública; item sem preço público
-fica "preço a confirmar" e indisponível. Quando o dono aceitar, confirmar
-cardápio/preços/Pix/comissão, conectar o Mercado Pago dele em `/loja` e
-só então ativar em ADM → Lojas → **Ativar loja**. A migração do banco já
-no ar (tira as antigas lojas de exemplo) roda sozinha no primeiro acesso
+Começa só com o SENSHI real no topo (27 itens, comissão 0%).
+
+**Cadastro público de loja** (`/cadastrar`, botão "Cadastre sua loja" no
+site do cliente e no painel `/loja`): qualquer dono cadastra a própria
+loja sozinho — nome, categoria, nome do dono, WhatsApp, Pix opcional e
+senha do painel. Comissão padrão **10%**, informada na tela. A loja nasce
+**PENDENTE/EM BREVE**, sem receber pedido, até o Wesley aprovar em
+ADM → Lojas → **⏳ Aguardando aprovação** → **✅ Aprovar e ativar** (lá
+aparece nome e WhatsApp do dono pra chamar antes). Enquanto aguarda, o
+dono entra em `/loja` com a senha que criou, monta o cardápio (item,
+preço, foto por link) e conecta o Mercado Pago dele. Validação: nome
+único, WhatsApp com DDD, senha mínima de 6; limite de 20 tentativas/hora
+por IP e teto de 100 lojas pendentes. Nome do dono só aparece no ADM.
+
+O Wesley também cadastra manual no ADM → Lojas → botão grande
+**➕ Cadastrar loja** no topo (nome, categoria, dono, WhatsApp, Pix,
+comissão %, senha; nasce EM BREVE se marcar a opção) e cai direto no
+cardápio da loja nova pra montar os itens. A migração
+do banco já no ar (v2: tira exemplos e as 4 vitrines de 2026-12-23,
+preservando vitrine ativada/conectada) roda sozinha no primeiro acesso
 após o deploy, sem mexer no SENSHI nem nos pedidos.
 
 ## Senhas iniciais (trocar no primeiro uso!)
 - ADM: variável `ADMIN_PASSWORD` (padrão de código `coruripe123`) → trocar em
   ADM → Config.
 - SENSHI (painel da loja): `senshi123` → trocar em ADM → Lojas → Editar.
-- Lojas em vitrine: senha inicial aleatória e descartada (ninguém conhece).
-  Antes de entregar o painel ao dono, definir uma nova em ADM → Lojas →
-  Editar → Nova senha da loja; o dono troca no primeiro uso. Loja nova
-  cadastrada no ADM: senha definida no cadastro.
+- Loja nova cadastrada no ADM: senha definida no cadastro. Antes de
+  entregar o painel ao dono, definir uma nova em ADM → Lojas → Editar →
+  Nova senha da loja; o dono troca no primeiro uso.
 
 ## Rodar local
 ```
