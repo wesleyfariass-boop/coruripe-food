@@ -14,10 +14,28 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   confirmar no WhatsApp da loja.
 - `/loja` — painel da loja: pedidos, aceitar/recusar, etapas
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
-  funcionamento, conectar/desconectar o Mercado Pago.
+  funcionamento, conectar/desconectar o Mercado Pago, **alerta sonoro de
+  pedido novo** e **imprimir comanda**.
 - `/admin` — ADM do dono: cadastrar/editar/apagar loja, cardápio de cada loja,
   comissão %, pedidos de todas, **comissão do mês** (quanto cada loja deve),
-  trocar senha do ADM.
+  trocar senha do ADM, **imprimir comanda** de qualquer pedido.
+
+**Alerta de pedido novo + comanda** (2026-12-23): no painel `/loja`,
+pedido pago novo (Pix/cartão aprovado; aguardando pagamento só alerta
+quando aprovar) abre modal grande "🔔 Pedido novo!" com número, itens,
+total e pagamento, tocando sino repetido (gerado no navegador, sem
+arquivo) + vibração até aceitar ou silenciar — botões Aceitar, Ver
+pedido, Imprimir comanda e Silenciar; o título da aba também pisca a
+contagem. O navegador só libera som depois de um toque: o dono toca uma
+vez em **"🔔 Ativar alerta sonoro"** no painel (destrava e testa; fica
+salvo no aparelho, com aviso vermelho visível enquanto não ativar e
+botão de testar/desativar depois). A tela precisa ficar aberta e o
+volume ligado — sem push com o app fechado. **Imprimir comanda** em cada
+pedido do painel e do ADM: comanda limpa de 80mm (térmica ou impressão
+normal do iPhone, CSS de impressão só com ela) com loja, número grande,
+data/hora, cliente, WhatsApp, endereço/bairro/referência ou retirada,
+itens com quantidade e observação, taxa, total, pagamento e selo
+**PAGO** quando aprovado (`public/comanda.js`).
 
 Começa só com o SENSHI real no topo (27 itens, comissão 0%).
 
