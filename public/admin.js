@@ -231,7 +231,7 @@ async function deleteCoupon(id,code){if(!confirm('Apagar o cupom '+code+'?'))ret
   try{await api('/api/admin/coupons/'+id,{method:'DELETE'});viewCupons();}catch(e){toastError(e);}}
 async function viewEntregadores(){
   const d=await api('/api/admin/couriers');
-  $('view').innerHTML=`${backBtn()}<h2>🛵 Entregadores</h2>
+  $('view').innerHTML=`${backBtn()}<h2>🛵 Entrega Coruripe Food</h2>
     <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda em Config), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
     ${d.couriers.length?d.couriers.map(c=>`<div class="card">
       <h3>${c.photo?`<img src="${esc(c.photo)}" alt="" style="width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:-12px"> `:'🛵 '}${esc(c.name)}${c.online?'<span class="badge">🟢 ONLINE</span>':'<span class="badge">offline</span>'}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
@@ -242,7 +242,7 @@ async function viewEntregadores(){
         <a href="https://wa.me/${esc(c.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp</button></a>
         ${c.earnings.pending>0?`<button class="btn small" onclick="courierPayoutAll('${c.id}','${esc(c.name)}',${c.earnings.pending})">💸 Marcar repasse pago (${brl(c.earnings.pending)})</button>`:''}
         <button class="btn small ${c.active?'red':'ghost'}" onclick="toggleCourier('${c.id}',${!c.active})">${c.active?'Desativar':'Ativar'}</button>
-      </div></div>`).join(''):'<div class="empty">Nenhum entregador cadastrado ainda. Manda o link /entregador pra eles se cadastrarem.</div>'}`;
+      </div></div>`).join(''):'<div class="empty">Nenhum cadastro na Entrega Coruripe Food ainda. Manda o link /entregador pra eles se cadastrarem.</div>'}`;
 }
 async function courierPayoutAll(id,name,pending){
   if(!confirm('Marcar '+brl(pending)+' de repasse do '+name+' como pago? (confere se o Pix já foi feito)'))return;
@@ -261,7 +261,7 @@ async function viewConfig(){
     <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
     <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>
     <div class="card"><h3>Links</h3><p class="muted">
-    Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entregador: <a href="/entregador">/entregador</a><br>
+    Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entrega Coruripe Food: <a href="/entregador">/entregador</a><br>
     Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
 }
 async function saveDeliveryPct(){

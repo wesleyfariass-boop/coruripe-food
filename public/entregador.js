@@ -1,5 +1,5 @@
 'use strict';
-/* App do entregador (/entregador): exclusivo dele — cadastro, online,
+/* Entrega Coruripe Food (/entregador): exclusivo do entregador — cadastro, online,
    oferta de corrida com alerta sonoro, quem aceitar primeiro fica,
    etapas retirar → cheguei → finalizar e ganhos líquidos registrados. */
 const $ = (id) => document.getElementById(id);
