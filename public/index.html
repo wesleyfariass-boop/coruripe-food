@@ -16,7 +16,7 @@
       <a class="topo-icone" href="/loja" aria-label="Painel da loja">🧾</a>
       <button class="topo-icone" id="topoCart" onclick="openCheckout()" aria-label="Carrinho">🛒</button>
     </div>
-    <div class="busca"><span>🔍</span><input id="q" placeholder="Buscar loja ou comida..." oninput="renderStores()"></div>
+    <div class="busca" id="buscaBox" hidden><span>🔍</span><input id="q" placeholder="Buscar loja ou comida..." oninput="renderStores()"><button type="button" class="busca-fechar" onclick="fecharBusca()" aria-label="Fechar busca">✕</button></div>
   </div>
   <div class="faixa">
     <div>🏪 Lojas da cidade<small>Coruripe e Pindorama</small></div>
@@ -39,7 +39,7 @@
   </a>
   <h2>Lojas em destaque</h2>
   <div id="stores"></div>
-  <p class="rodape">É dono de loja? <a href="/cadastrar">Cadastre sua loja</a> • <a href="/loja">Painel da loja</a></p>
+  <p class="rodape">É dono de loja? <a href="/cadastrar">Cadastre sua loja</a> • <a href="/loja">Painel da loja</a><br><small>Foto do topo: Praia do Pontal de Coruripe — Tissiana Sousa, CC BY-SA 2.0, via Wikimedia Commons</small></p>
 </div>
 <div id="menu" style="display:none"></div>
 <button class="cartbar" id="cartbar" onclick="openCheckout()"></button>
@@ -47,7 +47,7 @@
 <div class="toast" id="toast"></div>
 <nav class="nav-inferior">
   <button class="ativo" onclick="back()"><span class="ico">🍽️</span>Início</button>
-  <button onclick="document.getElementById('q').focus();window.scrollTo(0,0)"><span class="ico">🔍</span>Buscar</button>
+  <button onclick="abrirBusca()"><span class="ico">🔍</span>Buscar</button>
   <button onclick="openCheckout()"><span class="ico">🛒</span>Carrinho</button>
   <a href="/cadastrar"><span class="ico">🏪</span>Sua loja</a>
 </nav>

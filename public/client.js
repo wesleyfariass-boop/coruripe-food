@@ -70,6 +70,19 @@ async function load() {
   renderStores(); renderCartbar();
 }
 function setCat(c) { cat = c; load(); }
+/* Sem barra de pesquisa fixa no topo: a lupinha de baixo abre a busca
+   (e volta pra home se estiver num cardápio); fechar limpa o filtro. */
+function abrirBusca() {
+  if ($('menu').style.display === 'block') back();
+  $('buscaBox').hidden = false;
+  window.scrollTo(0, 0);
+  $('q').focus();
+}
+function fecharBusca() {
+  $('q').value = '';
+  $('buscaBox').hidden = true;
+  renderStores();
+}
 /* Texto do horário no card/cardápio: fora do horário mostra quando abre. */
 function horarioTexto(s) {
   if (s.pendingOwner) return '';
