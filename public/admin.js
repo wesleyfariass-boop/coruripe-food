@@ -242,8 +242,10 @@ async function toggleCoupon(id,active){try{await api('/api/admin/coupons/'+id,{m
 async function deleteCoupon(id,code){if(!confirm('Apagar o cupom '+code+'?'))return;
   try{await api('/api/admin/coupons/'+id,{method:'DELETE'});viewCupons();}catch(e){toastError(e);}}
 let ads=[], editingAd=null;
+const fmtDataHora=(iso)=>new Date(iso).toLocaleString('pt-BR',{timeZone:'America/Maceio',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 async function viewAnuncios(){
-  const [list, allStores]=await Promise.all([api('/api/admin/ads'),api('/api/admin/stores')]);
+  const [list, allStores, cfg]=await Promise.all([api('/api/admin/ads'),api('/api/admin/stores'),
+    api('/api/admin/settings').catch(()=>({adPriceHour:5,adPriceDay:30}))]);
   ads=list; stores=allStores;
   // id de edição que não está mais na lista (anúncio apagado ou lista
   // recarregada sem ele): volta a ser "anúncio novo", senão o Publicar
@@ -253,6 +255,13 @@ async function viewAnuncios(){
   const destino=a=>a.storeId?'🏪 abre a loja '+esc(a.storeName):'🔗 '+esc(a.link);
   $('view').innerHTML=`${backBtn()}<h2>📣 Anúncios</h2>
     <p class="muted" style="margin:0 18px 12px">Banner na home do app, abaixo das categorias — espaço pra tu vender pras lojas. Toca no anúncio e abre a loja ou o link. Sem anúncio ativo, nada aparece na home.</p>
+    <div class="card"><h3>💰 Preço do anúncio</h3>
+    <p class="muted">Aparece no card "Anuncie aqui" da home, com botão pro teu WhatsApp por plano. Muda quando quiser.</p>
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label>1 hora (R$)</label><input id="ad_price_hour" inputmode="decimal" value="${cfg.adPriceHour??5}"></div>
+      <div style="flex:1"><label>1 dia (R$)</label><input id="ad_price_day" inputmode="decimal" value="${cfg.adPriceDay??30}"></div>
+    </div>
+    <button class="btn" onclick="saveAdPrices()">Salvar preços</button></div>
     <div class="card"><h3>${e?'Editar anúncio':'Anúncio novo'}</h3>
     <label>Título</label><input id="ad_title" placeholder="Ex.: Pizza em dobro hoje!" value="${e?esc(e.title):''}">
     <label>Texto curto (opcional)</label><input id="ad_text" placeholder="Ex.: Só hoje, pede pelo app" value="${e?esc(e.text||''):''}">
@@ -261,6 +270,14 @@ async function viewAnuncios(){
     <label>Destino: loja do app</label><select id="ad_store"><option value="">— nenhuma, usar o link abaixo —</option>
       ${allStores.map(s=>`<option value="${s.id}"${e&&e.storeId===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}</select>
     <label>Ou link de destino (WhatsApp ou site)</label><input id="ad_link" placeholder="wa.me/5582999999999 ou https://..." value="${e?esc(e.link||''):''}">
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label>Duração (quantidade)</label><input id="ad_duration_value" inputmode="decimal" placeholder="Sem prazo" value="${e&&e.durationValue!==null&&e.durationValue!==undefined?e.durationValue:''}"></div>
+      <div style="flex:1"><label>Duração em</label><select id="ad_duration_unit">
+        <option value=""${!e||!e.durationUnit?' selected':''}>Sem prazo</option>
+        <option value="horas"${e&&e.durationUnit==='horas'?' selected':''}>Horas</option>
+        <option value="dias"${e&&e.durationUnit==='dias'?' selected':''}>Dias</option></select></div>
+    </div>
+    <p class="muted">Com duração, o anúncio sai do ar sozinho quando vencer.${e&&e.expiresAt?(e.expired?' <b>Esse já venceu</b> — muda a duração pra voltar pro ar.':' No ar até '+fmtDataHora(e.expiresAt)+'. Editar sem mudar a duração não renova.'):''}</p>
     <div style="display:flex;gap:10px;align-items:end">
       <div style="flex:1"><label>Ordem (menor primeiro)</label><input id="ad_sort" inputmode="numeric" placeholder="Automática" value="${e&&e.sort!==null&&e.sort!==undefined?e.sort:''}"></div>
       <label style="flex:1;display:flex;gap:8px;align-items:center;margin:0 0 14px"><input id="ad_active" type="checkbox" style="width:auto;margin:0" ${!e||e.active?'checked':''}> Ativo na home</label>
@@ -269,14 +286,20 @@ async function viewAnuncios(){
     ${e?`<button class="btn ghost" onclick="editingAd=null;viewAnuncios()">Cancelar edição</button>`:''}</div>
     ${ads.length?ads.map(a=>`<div class="card">
       ${a.image?`<img src="${esc(a.image)}" alt="" style="width:100%;height:130px;object-fit:cover;border-radius:14px">`:''}
-      <h3>📣 ${esc(a.title)}${a.active?'':'<span class="badge">INATIVO</span>'}</h3>
-      <p class="muted">${a.text?esc(a.text)+'<br>':''}${destino(a)}<br>Ordem: <b>${a.sort??'—'}</b></p>
+      <h3>📣 ${esc(a.title)}${a.active?'':'<span class="badge">INATIVO</span>'}${a.expired?'<span class="badge">⏰ VENCIDO</span>':''}</h3>
+      <p class="muted">${a.text?esc(a.text)+'<br>':''}${destino(a)}<br>Ordem: <b>${a.sort??'—'}</b>${a.expiresAt?'<br>'+(a.expired?'⏰ Venceu em ':'⏰ No ar até ')+fmtDataHora(a.expiresAt)+(a.durationValue?' ('+a.durationValue+' '+a.durationUnit+')':''):''}</p>
       <div class="row">
         <button class="btn small ghost" onclick="editAd('${a.id}')">Editar</button>
         <button class="btn small ghost" onclick="toggleAd('${a.id}',${!a.active})">${a.active?'Desativar':'Ativar'}</button>
         <button class="btn small red" onclick="deleteAd('${a.id}','${esc(a.title)}')">Apagar</button>
       </div></div>`).join(''):'<div class="empty">Nenhum anúncio ainda. Cria o primeiro aí em cima.</div>'}`;
 }
+async function saveAdPrices(){
+  const adPriceHour=parseFloat($('ad_price_hour').value.replace(',','.'));
+  const adPriceDay=parseFloat($('ad_price_day').value.replace(',','.'));
+  if(!(adPriceHour>=0)||!(adPriceDay>=0))return toast('Preço inválido (hora e dia, maior ou igual a zero).');
+  try{await api('/api/admin/settings',{method:'PATCH',body:JSON.stringify({adPriceHour,adPriceDay})});
+    toast('Preços do anúncio salvos! 💰');viewAnuncios();}catch(e){toastError(e);}}
 function previewAd(){const v=$('ad_image').value.trim();
   $('ad_preview').innerHTML=v?`<img src="${esc(v)}" alt="" style="width:100%;height:130px;object-fit:cover;border-radius:14px;margin-top:8px">`:'';}
 function editAd(id){editingAd=id;viewAnuncios().then(()=>window.scrollTo(0,0));}
@@ -284,9 +307,13 @@ async function submitAd(){
   const b={title:$('ad_title').value.trim(),text:$('ad_text').value.trim(),
     image:$('ad_image').value.trim(),storeId:$('ad_store').value||null,
     link:$('ad_link').value.trim(),sort:$('ad_sort').value?parseInt($('ad_sort').value,10):null,
+    durationValue:$('ad_duration_value').value?parseFloat($('ad_duration_value').value.replace(',','.')):null,
+    durationUnit:$('ad_duration_unit').value,
     active:$('ad_active').checked};
   if(!b.title)return toast('Bota o título do anúncio.');
   if(!b.storeId&&!b.link)return toast('Escolhe a loja ou cola o link de destino.');
+  if(b.durationUnit&&!(b.durationValue>0))return toast('Bota a quantidade da duração (horas ou dias).');
+  if(!b.durationUnit)b.durationValue=null;
   // Só edita (PATCH) se o anúncio ainda existe na lista; id velho cria
   // um novo (POST). Se sumir entre abrir e publicar, o 404 vira criação.
   const editing=(editingAd&&ads.some(a=>a.id===editingAd))?editingAd:null;

@@ -52,7 +52,9 @@ body.cliente a{color:var(--vermelho)}
 .banner-anuncie .emoji{font-size:34px}
 .banner-anuncie b{font-size:16.5px;display:block}
 .banner-anuncie small{opacity:.9;font-size:13px}
-.banner-anuncie .botao{margin-left:auto;background:#fff;color:var(--vermelho);font-weight:900;font-size:13.5px;padding:10px 14px;border-radius:999px;flex:0 0 auto;white-space:nowrap}
+.banner-anuncie{flex-wrap:wrap}
+.banner-anuncie .anuncie-planos{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.banner-anuncie .botao{background:#fff;color:var(--vermelho);font-weight:900;font-size:13.5px;padding:10px 14px;border-radius:999px;flex:0 0 auto;white-space:nowrap;text-decoration:none}
 
 /* banner cadastrar loja */
 .banner-loja{display:flex;align-items:center;gap:14px;margin:16px 18px 4px;background:linear-gradient(120deg,#191919,#3a3a3a);color:#fff;border-radius:20px;padding:16px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(0,0,0,.18)}
