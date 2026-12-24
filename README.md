@@ -4,6 +4,11 @@ App de delivery das lojas de Coruripe/Pindorama (AL), tipo iFood da cidade.
 Dono: Wesley (Cumpadi). Ele cobra comissão % das lojas; o **SENSHI** fica no
 topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
 
+Foto de fundo do topo da home: Praia do Pontal de Coruripe (farol listrado à
+esquerda, coqueiros e barco no mar), `public/images/pontal-coruripe.jpg` —
+recorte em faixa larga da foto **enviada pelo Wesley** (só a praia, sem a
+interface do print), sob véu vermelho no CSS. Crédito também no rodapé da home.
+
 ## Telas
 - `/` — cliente: lojas, cardápio, carrinho, checkout **Pix, cartão de
   crédito no app ou dinheiro na entrega (com troco)** — cartão na entrega
@@ -296,6 +301,16 @@ validar com um pedido pequeno real antes de divulgar.
   registra quanto cada entregador tem a receber, a loja marca "já fiz o
   Pix" no pedido ou o Wesley marca o repasse em lote no ADM. Sem
   transferência automática inventada.
+
+## Google (SEO)
+
+Pra aparecer ao pesquisar "Coruripe Food": home com title/description,
+canonical, Open Graph/Twitter com o ícone verde e dados estruturados
+(WebSite/Organization); `public/robots.txt` libera a home, esconde
+`/admin`, `/loja`, `/entregador` e `/api/`, e aponta o
+`public/sitemap.xml` (home + `/cadastrar`). Indexação leva dias e
+melhora com o link divulgado (Instagram/WhatsApp); cadastrar o site
+no Google Search Console acelera.
 
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
