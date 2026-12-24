@@ -216,6 +216,7 @@ function seedState() {
     items: [...items, ...italian.items],
     orders: [],
     coupons: [], // cupons liberados pelo Wesley no ADM
+    ads: [], // anúncios do Wesley na home (espaço que ele vende pras lojas)
     couriers: [], // entregadores da plataforma
     ratings: [], // avaliações dos clientes (1 por pedido entregue)
     orderSeq: 0,
@@ -265,6 +266,7 @@ async function initDb() {
     if (rows.length) { state = rows[0].data;
       let dirty = false;
       if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
+      if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
       if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
       if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
       if (state.settings.deliveryCommissionPct === undefined) {
@@ -492,9 +494,64 @@ async function mpRefreshOrder(order) {
   await save();
 }
 
+/* ---------- anúncios (espaço na home que o Wesley vende) ----------
+   Só anúncio dele, criado no ADM: foto (link da imagem), título, texto
+   curto e destino — uma loja do app OU um link (WhatsApp/site). Sem
+   rede externa (AdSense etc.). Na home aparece em carrossel abaixo das
+   categorias; sem anúncio ativo, nada aparece. */
+const sortAds = (list) => [...list].sort((a, b) =>
+  ((a.sort ?? 999) - (b.sort ?? 999))
+  || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+/* Link colado pelo Wesley: aceita https://, www., wa.me e até o número
+   do WhatsApp solto (vira wa.me). Recusa javascript:/data: e afins. */
+function normalizeAdLink(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return '';
+  if (/^\/(?!\/)/.test(v)) return v.slice(0, 300); // caminho do próprio app
+  const digits = v.replace(/\D/g, '');
+  if (/^[\d\s()+.-]+$/.test(v) && digits.length >= 10 && digits.length <= 13)
+    return 'https://wa.me/' + (digits.length <= 11 ? '55' + digits : digits);
+  const withProto = /^https?:\/\//i.test(v) ? v : 'https://' + v;
+  try {
+    const u = new URL(withProto);
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.')) return null;
+    return withProto.slice(0, 300);
+  } catch (e) { return null; }
+}
+function parseAd(b, current) {
+  const base = current || {};
+  const title = String(b.title !== undefined ? b.title : (base.title || '')).trim().slice(0, 80);
+  if (!title) return { error: 'bota o título do anúncio' };
+  const text = String(b.text !== undefined ? b.text : (base.text || '')).trim().slice(0, 140);
+  let image = b.image !== undefined ? String(b.image || '').trim() : (base.image || '');
+  if (image) {
+    image = normalizeAdLink(image);
+    if (!image) return { error: 'link da foto inválido (cola o endereço da imagem, começando com https://)' };
+  }
+  const storeId = b.storeId !== undefined ? (b.storeId || null) : (base.storeId || null);
+  if (storeId && !findStore(storeId)) return { error: 'loja do anúncio não encontrada' };
+  let link = '';
+  if (!storeId) {
+    link = normalizeAdLink(b.link !== undefined ? b.link : (base.link || ''));
+    if (link === null) return { error: 'link de destino inválido (cola o WhatsApp ou o site, ex.: wa.me/5582999999999)' };
+    if (!link) return { error: 'escolhe a loja do anúncio ou cola o link de destino (WhatsApp/site)' };
+  }
+  let sort = b.sort !== undefined ? b.sort : base.sort;
+  sort = (sort === null || sort === '' || sort === undefined) ? null : parseInt(sort, 10);
+  if (sort !== null && !(sort >= 0 && sort <= 999)) return { error: 'ordem do anúncio inválida (0 a 999, menor aparece primeiro)' };
+  return { title, text, image, link, storeId, sort };
+}
+const publicAd = (a) => ({ id: a.id, title: a.title, text: a.text || '',
+  image: a.image || '', link: a.link || '', storeId: a.storeId || null,
+  sort: a.sort ?? null, active: !!a.active,
+  storeName: a.storeId ? ((findStore(a.storeId) || {}).name || a.storeId) : '' });
+
 // ---------- público ----------
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
 app.get('/api/bairros', (req, res) => res.json(BAIRROS));
+/* Anúncios ativos da home, em ordem; anúncio de loja apagada não sai. */
+app.get('/api/ads', (req, res) => res.json(sortAds((state.ads || [])
+  .filter((a) => a.active && (!a.storeId || findStore(a.storeId)))).map(publicAd)));
 app.get('/api/stores', (req, res) => res.json(
   rankStores(state.stores).map((x) => publicStore(x.store, false, x))));
 
@@ -1406,6 +1463,42 @@ app.patch('/api/admin/coupons/:id', needAdmin, async (req, res) => {
 });
 app.delete('/api/admin/coupons/:id', needAdmin, async (req, res) => {
   state.coupons = (state.coupons || []).filter((c) => c.id !== req.params.id);
+  await save();
+  res.json({ ok: true });
+});
+/* Anúncios no ADM (geral do app, só o Wesley): criar, listar em ordem,
+   editar, ativar/desativar e apagar. Trocar o anúncio vendido é editar
+   foto/título/destino aqui — simples, sem mexer em código. */
+app.get('/api/admin/ads', needAdmin, (req, res) =>
+  res.json(sortAds(state.ads || []).map(publicAd)));
+app.post('/api/admin/ads', needAdmin, async (req, res) => {
+  const parsed = parseAd(req.body || {});
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  state.ads = state.ads || [];
+  if (parsed.sort === null)
+    parsed.sort = state.ads.reduce((m, a) => Math.max(m, a.sort ?? 0), 0) + 1;
+  const ad = { id: uid('anuncio'), ...parsed,
+    active: (req.body || {}).active !== false, createdAt: new Date().toISOString() };
+  state.ads.push(ad);
+  await save();
+  res.status(201).json(publicAd(ad));
+});
+app.patch('/api/admin/ads/:id', needAdmin, async (req, res) => {
+  const ad = (state.ads || []).find((a) => a.id === req.params.id);
+  if (!ad) return res.status(404).json({ error: 'anúncio não encontrado' });
+  const b = req.body || {};
+  if (Object.keys(b).some((k) => k !== 'active')) {
+    const parsed = parseAd(b, ad);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (parsed.sort === null) parsed.sort = ad.sort ?? null;
+    Object.assign(ad, parsed);
+  }
+  if (b.active !== undefined) ad.active = !!b.active;
+  await save();
+  res.json(publicAd(ad));
+});
+app.delete('/api/admin/ads/:id', needAdmin, async (req, res) => {
+  state.ads = (state.ads || []).filter((a) => a.id !== req.params.id);
   await save();
   res.json({ ok: true });
 });
