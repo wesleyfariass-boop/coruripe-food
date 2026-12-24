@@ -5,8 +5,9 @@ body.cliente a{color:var(--vermelho)}
 
 /* topo com foto da Praia do Pontal de Coruripe (farol) ao fundo, sem véu:
    a foto aparece limpa e o nome/endereço ficam legíveis pela sombra.
+   Enquadramento descido (58%) pra mostrar mais praia/mar e menos céu.
    Foto enviada pelo Wesley (recorte, sem a interface do print) */
-.topo{background:url('/images/pontal-coruripe.jpg') center 42%/cover no-repeat,var(--vermelho2);color:#fff;padding:18px 18px 34px;border-radius:0 0 26px 26px}
+.topo{background:url('/images/pontal-coruripe.jpg') center 58%/cover no-repeat,var(--vermelho2);color:#fff;padding:18px 18px 34px;border-radius:0 0 26px 26px}
 .topo-nome,.topo-addr{text-shadow:0 1px 2px rgba(0,0,0,.90),0 2px 10px rgba(0,0,0,.70),0 0 18px rgba(0,0,0,.45)}
 .topo-linha{display:flex;align-items:center;gap:10px}
 .topo-logo{width:46px;height:46px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-weight:900;color:var(--vermelho);font-size:17px;flex:0 0 auto;box-shadow:0 4px 14px rgba(0,0,0,.18)}
@@ -22,12 +23,6 @@ body.cliente a{color:var(--vermelho)}
 .busca input:focus{outline:none}
 .busca[hidden]{display:none}
 .busca-fechar{border:0;background:none;color:#999;font-size:16px;font-weight:800;cursor:pointer;padding:6px 2px;flex:0 0 auto}
-
-/* faixa branca sobre o topo */
-.faixa{margin:-20px 18px 0;background:#fff;border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.10);display:flex;padding:14px 6px;position:relative;z-index:2}
-.faixa div{flex:1;text-align:center;font-size:13.5px;font-weight:700}
-.faixa div+div{border-left:1px solid #eee}
-.faixa small{display:block;color:var(--mut);font-weight:500;font-size:12px;margin-top:2px}
 
 /* categorias em círculos */
 .cats{display:flex;gap:14px;overflow-x:auto;padding:18px 18px 6px;scrollbar-width:none}
