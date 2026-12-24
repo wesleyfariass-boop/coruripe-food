@@ -24,23 +24,29 @@ async function api(path, opts) { const r = await fetch(path, opts); const d = aw
 
 const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱', Massas: '🍝', Italiana: '🍝' };
 const CAT_FOTO = { Japonesa: '/images/senshi/combo02.jpg', Sushi: '/images/senshi/combo02.jpg' };
-/* Anúncios do Wesley (espaço vendido pras lojas): banner abaixo das
-   categorias, carrossel de arrastar se tiver mais de um. Sem anúncio
-   ativo (ou backend antigo no intervalo do deploy), nada aparece. */
+/* Anúncios do Wesley (espaço vendido pras lojas): carrossel de arrastar
+   abaixo das categorias. O "Anuncie aqui" é o último slide do carrossel
+   (passa pro lado e aparece); sem anúncio ativo, ele fica sozinho. */
 let anuncios = [];
 function renderAnuncios() {
   const box = $('anuncios');
   if (!box) return;
-  if (!anuncios.length) { box.innerHTML = ''; return; }
-  box.innerHTML = anuncios.map((a) => {
+  const anuncie = box.querySelector('.banner-anuncie');
+  box.querySelectorAll('.anuncio').forEach((el) => el.remove());
+  /* Com anúncio ativo são 2+ slides: cada um mostra um pedaço do próximo. */
+  const cls = 'anuncio' + (anuncios.length ? ' multi' : '');
+  const html = anuncios.map((a) => {
     const inner = `${a.image ? `<img src="${esc(a.image)}" alt="">` : ''}
       <span class="anuncio-selo">Anúncio</span>
       <span class="anuncio-txt"><b>${esc(a.title)}</b>${a.text ? `<small>${esc(a.text)}</small>` : ''}</span>`;
-    const cls = 'anuncio' + (anuncios.length > 1 ? ' multi' : '');
     if (a.storeId) return `<button class="${cls}" onclick="openStore('${esc(a.storeId)}')">${inner}</button>`;
     const externo = /^https?:\/\//i.test(a.link || '');
     return `<a class="${cls}" href="${esc(a.link)}"${externo ? ' target="_blank" rel="noopener"' : ''}>${inner}</a>`;
   }).join('');
+  if (anuncie) {
+    anuncie.classList.toggle('multi', anuncios.length > 0);
+    anuncie.insertAdjacentHTML('beforebegin', html);
+  } else box.innerHTML = html;
 }
 /* Card "Anuncie aqui": preço atual (R$5/hora e R$30/dia, Wesley muda
    no ADM) e botão por plano abrindo o WhatsApp dele com a mensagem
