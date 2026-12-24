@@ -18,7 +18,7 @@ async function login(){try{const d=await api('/api/admin/login',{method:'POST',b
 async function show(){$('login').style.display='none';$('app').style.display='block';
   stores=await api('/api/admin/stores');tab(currentTab);}
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toastError(e));}
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -27,7 +27,7 @@ async function viewLojas(){
   const pending=stores.filter(s=>s.pendingOwner);
   const card=(s,sec='')=>`<div class="card">
       <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
-      <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
+      <p class="muted">${esc(s.category)} • ${s.ratingCount>0?'★ '+String(s.rating).replace('.',',')+' ('+s.ratingCount+' avaliações)':'sem avaliações ainda'}${s.topRated?' • ⭐ mais bem avaliada':''} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
@@ -166,6 +166,8 @@ async function viewPedidos(){
       :o.paymentStatus==='pagamento_recusado'?'<span class="badge">❌ PAGAMENTO RECUSADO</span>':''}</h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
+    ${o.discount?`<div class="line"><span>🎟️ Cupom ${esc(o.couponCode)}</span><span>−${brl(o.discount)}</span></div>`:''}
+    ${o.delivery?`<p class="muted">🛵 Entrega: ${esc(o.delivery.status)}${o.delivery.courierName?' • '+esc(o.delivery.courierName):''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • repasse feito':' • repasse pendente'):''}</p>`:''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
     <div class="row"><button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
@@ -176,18 +178,95 @@ async function viewComissao(){
   $('view').innerHTML=`<h2>Comissão de ${month}</h2>
     <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Já caiu</th><th>Te deve</th></tr>
     ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
-      <td>${r.orders}</td><td>${brl(r.sales)}</td><td>${brl(r.commissionReceived||0)}</td><td><b>${brl(r.commissionDue)}</b></td></tr>`).join('')}
+      <td>${r.orders}</td><td>${brl(r.sales)}${r.discounts?`<br><span class="muted">cupons −${brl(r.discounts)}</span>`:''}</td>
+      <td>${brl(r.commissionReceived||0)}<br><span class="muted">entrega ${brl(r.deliveryCommissionReceived||0)}</span></td>
+      <td><b>${brl(r.commissionDue)}</b><br><span class="muted">entrega ${brl(r.deliveryCommissionDue||0)}</span></td></tr>`).join('')}
     <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
-    <p class="muted" style="margin:14px 18px">Comissão sobre o valor dos itens (sem a taxa de entrega), pedidos não recusados. Pagamento agora é só Pix/cartão no app: "Já caiu" = comissão separada pelo Mercado Pago na hora; "Te deve" só aparece em pedido antigo (dinheiro/cartão na entrega) ou ainda aguardando pagamento. O SENSHI paga 0%.</p>`;
+    <p class="muted" style="margin:14px 18px">Comissão dos itens sobre o valor que o cliente paga (com desconto de cupom quando tem) + tua comissão da entrega (${d.deliveryCommissionPct||20}% da taxa, o resto é do entregador), pedidos não recusados. Pagamento agora é só Pix/cartão no app: "Já caiu" = comissão separada pelo Mercado Pago na hora; "Te deve" só aparece em pedido antigo (dinheiro/cartão na entrega) ou ainda aguardando pagamento. O SENSHI paga 0%.</p>`;
 }
-function viewConfig(){
+async function viewCupons(){
+  const [coupons, allStores]=await Promise.all([api('/api/admin/coupons'),api('/api/admin/stores')]);
+  stores=allStores;
+  const desc=c=>c.type==='percent'?c.value+'% off':brl(c.value)+' off';
+  const validade=c=>c.expiresAt?'vale até '+new Date(c.expiresAt).toLocaleDateString('pt-BR'):'sem validade';
+  $('view').innerHTML=`<h2>🎟️ Cupons</h2>
+    <p class="muted" style="margin:0 18px 12px">Cupom pra trazer pedido extra (ex.: R$5 off acima de R$50). O desconto sai dos itens (entrega fora) e tua comissão é calculada sobre o valor <b>com</b> desconto. Uso só conta em pedido pago.</p>
+    <div class="card"><h3>Liberar cupom novo</h3>
+    <label>Código</label><input id="cp_code" placeholder="Ex.: BEMVINDO5" autocapitalize="characters">
+    <label>Desconto</label>
+    <div style="display:flex;gap:10px">
+      <select id="cp_type" style="flex:1"><option value="valor">R$ fixo</option><option value="percent">% (porcentagem)</option></select>
+      <input id="cp_value" inputmode="decimal" placeholder="5" style="flex:1">
+    </div>
+    <label>Pedido mínimo R$ (sem a entrega, 0 = sem mínimo)</label><input id="cp_min" inputmode="decimal" value="50">
+    <label>Loja</label><select id="cp_store"><option value="">Todas as lojas</option>
+      ${allStores.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select>
+    <label>Validade (opcional)</label><input id="cp_exp" type="date">
+    <label>Limite de usos (opcional, vazio = sem limite)</label><input id="cp_max" inputmode="numeric" placeholder="Ex.: 100">
+    <button class="btn" onclick="createCoupon()">Liberar cupom</button></div>
+    ${coupons.length?coupons.map(c=>`<div class="card">
+      <h3>🎟️ ${esc(c.code)} — ${desc(c)}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
+      <p class="muted">${c.minOrder>0?'pedido a partir de '+brl(c.minOrder)+' • ':''}${c.storeId?'só '+esc(c.storeName):'todas as lojas'} • ${validade(c)}<br>
+      Usos: <b>${c.uses||0}</b>${c.maxUses?' de '+c.maxUses:''} (só pedido pago conta)</p>
+      <div class="row">
+        <button class="btn small ghost" onclick="toggleCoupon('${c.id}',${!c.active})">${c.active?'Desativar':'Ativar'}</button>
+        <button class="btn small red" onclick="deleteCoupon('${c.id}','${esc(c.code)}')">Apagar</button>
+      </div></div>`).join(''):'<div class="empty">Nenhum cupom liberado ainda.</div>'}`;
+}
+async function createCoupon(){
+  const b={code:$('cp_code').value.trim(),type:$('cp_type').value,
+    value:parseFloat($('cp_value').value.replace(',','.')),
+    minOrder:parseFloat(($('cp_min').value||'0').replace(',','.'))||0,
+    storeId:$('cp_store').value||null,expiresAt:$('cp_exp').value||null,
+    maxUses:$('cp_max').value?parseInt($('cp_max').value,10):null};
+  if(!b.code)return toast('Bota o código do cupom.');
+  if(!(b.value>0))return toast('Valor do desconto.');
+  try{await api('/api/admin/coupons',{method:'POST',body:JSON.stringify(b)});
+    toast('Cupom liberado! 🎟️');viewCupons();}catch(e){toastError(e);}
+}
+async function toggleCoupon(id,active){try{await api('/api/admin/coupons/'+id,{method:'PATCH',body:JSON.stringify({active})});viewCupons();}catch(e){toastError(e);}}
+async function deleteCoupon(id,code){if(!confirm('Apagar o cupom '+code+'?'))return;
+  try{await api('/api/admin/coupons/'+id,{method:'DELETE'});viewCupons();}catch(e){toastError(e);}}
+async function viewEntregadores(){
+  const d=await api('/api/admin/couriers');
+  $('view').innerHTML=`<h2>🛵 Entregadores</h2>
+    <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda em Config), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
+    ${d.couriers.length?d.couriers.map(c=>`<div class="card">
+      <h3>${c.photo?`<img src="${esc(c.photo)}" alt="" style="width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:-12px"> `:'🛵 '}${esc(c.name)}${c.online?'<span class="badge">🟢 ONLINE</span>':'<span class="badge">offline</span>'}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
+      <p class="muted">WhatsApp: ${esc(c.whatsapp)} • Pix: ${esc(c.pixKey||'—')}<br>
+      Corridas entregues: <b>${c.earnings.deliveries}</b> • Ganhos: <b>${brl(c.earnings.total)}</b> (hoje ${brl(c.earnings.today)})<br>
+      A receber: <b>${brl(c.earnings.pending)}</b> • Já recebido: ${brl(c.earnings.received)}</p>
+      <div class="row">
+        <a href="https://wa.me/${esc(c.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp</button></a>
+        ${c.earnings.pending>0?`<button class="btn small" onclick="courierPayoutAll('${c.id}','${esc(c.name)}',${c.earnings.pending})">💸 Marcar repasse pago (${brl(c.earnings.pending)})</button>`:''}
+        <button class="btn small ${c.active?'red':'ghost'}" onclick="toggleCourier('${c.id}',${!c.active})">${c.active?'Desativar':'Ativar'}</button>
+      </div></div>`).join(''):'<div class="empty">Nenhum entregador cadastrado ainda. Manda o link /entregador pra eles se cadastrarem.</div>'}`;
+}
+async function courierPayoutAll(id,name,pending){
+  if(!confirm('Marcar '+brl(pending)+' de repasse do '+name+' como pago? (confere se o Pix já foi feito)'))return;
+  try{const d=await api('/api/admin/couriers/'+id+'/payout',{method:'POST',body:'{}'});
+    toast('Repasse marcado: '+brl(d.paid)+' em '+d.deliveries+' corrida(s).');viewEntregadores();}catch(e){toastError(e);}
+}
+async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
+async function viewConfig(){
+  const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
   $('view').innerHTML=`<div class="card"><h3>Trocar senha do ADM</h3>
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
     <button class="btn" onclick="changePw()">Trocar</button></div>
+    <div class="card"><h3>🛵 Comissão da entrega</h3>
+    <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador. Vale pros próximos pedidos.</p>
+    <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
+    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>
     <div class="card"><h3>Links</h3><p class="muted">
-    Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>
+    Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entregador: <a href="/entregador">/entregador</a><br>
     Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
+}
+async function saveDeliveryPct(){
+  const deliveryCommissionPct=parseFloat($('c_deliv').value.replace(',','.'));
+  if(!(deliveryCommissionPct>=0&&deliveryCommissionPct<=90))return toast('Porcentagem inválida (0 a 90%).');
+  try{await api('/api/admin/settings',{method:'PATCH',body:JSON.stringify({deliveryCommissionPct})});
+    toast('Comissão da entrega salva! Vale pros próximos pedidos.');}catch(e){toastError(e);}
 }
 async function changePw(){try{await api('/api/admin/password',{method:'POST',
   body:JSON.stringify({current:$('c_cur').value,next:$('c_new').value})});toast('Senha trocada!');}catch(e){toastError(e);}}

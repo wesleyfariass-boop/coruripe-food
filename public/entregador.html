@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Entregador — Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png"></head>
+<body>
+<header><div class="logo" style="font-size:26px">Coruripe <span>Food</span> 🛵</div>
+<div class="sub">App do entregador — corridas das lojas da cidade</div></header>
+
+<div id="login" class="card"><h3>Entrar</h3>
+<label>Seu WhatsApp (com DDD)</label><input id="l_whats" inputmode="tel" placeholder="82 99999-9999">
+<label>Senha</label><input id="l_pw" type="password">
+<button class="btn" onclick="login()">Entrar</button>
+<p class="muted">Ainda não tem cadastro? <a href="#" onclick="showSignup();return false">Cadastra aqui</a></p></div>
+
+<div id="signup" class="card" style="display:none"><h3>Cadastro de entregador</h3>
+<label>Nome completo</label><input id="s_name" placeholder="Seu nome">
+<label>WhatsApp (com DDD)</label><input id="s_whats" inputmode="tel" placeholder="82 99999-9999">
+<label>Chave Pix (pra receber as entregas)</label><input id="s_pix" placeholder="CPF, telefone ou e-mail">
+<label>Foto (opcional)</label><input id="s_photo" type="file" accept="image/*">
+<label>Senha (mínimo 6)</label><input id="s_pw" type="password">
+<button class="btn" onclick="signup()">Cadastrar e entrar</button>
+<p class="muted">Já tem cadastro? <a href="#" onclick="showLogin();return false">Entrar</a></p></div>
+
+<div id="app" style="display:none">
+  <div class="card"><h3 id="couriername"></h3>
+  <p class="muted" id="onlinestatus"></p>
+  <label class="switch"><input type="checkbox" id="online" onchange="toggleOnline()"> Estou online pra receber corrida</label>
+  <p class="muted">A taxa de entrega já foi paga pelo cliente no app. Na oferta você vê quanto <b>você</b> recebe (líquido) — a loja repassa esse valor no teu Pix.</p></div>
+  <div id="alertbox"></div>
+  <div id="current"></div>
+  <h2>Ofertas de corrida</h2><div id="offers"></div>
+  <div class="card"><h3>💰 Meus ganhos</h3><div id="earnings"></div></div>
+  <h2>Corridas entregues</h2><div id="history"></div>
+  <div class="card"><button class="btn ghost" onclick="logout()">Sair</button></div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/entregador.js"></script>
+</body></html>

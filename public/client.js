@@ -12,6 +12,11 @@ const PAY_LABEL = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão na entreg
    paymentEnabled vem do servidor novo; mpConnected cobre o intervalo do deploy. */
 const paymentEnabled = (store) => !!(store && (store.paymentEnabled ?? store.mpConnected));
 let cardBrick = null, mpSdkPromise = null;
+let appliedCoupon = null; // {code, discount, storeId} validado no servidor
+let trackTimer = null, rateStars = 0;
+/* Nota REAL da loja (média das avaliações); sem avaliação, sem nota. */
+const ratingTexto = (s) => s.ratingCount > 0
+  ? `★ ${String(s.rating).replace('.', ',')} (${s.ratingCount})` : 'Novo no app';
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
 async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
@@ -43,12 +48,13 @@ function renderStores() {
     <div class="loja-card ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
       <div class="loja-foto">${s.image ? `<img src="${esc(s.image)}" alt="">` : esc(s.emoji || '🍽️')}
         ${s.pendingOwner ? '<span class="selo breve">EM BREVE</span>' : s.isExample ? '<span class="selo breve">EXEMPLO</span>' : !paymentEnabled(s) ? '<span class="selo breve">PAGAMENTO EM BREVE</span>' : s.open ? '<span class="selo">Aberta agora</span>' : '<span class="selo fechada">Fechada agora</span>'}
+        ${s.topRated ? '<span class="selo" style="left:auto;right:12px;background:#f5a623">⭐ Mais bem avaliada</span>' : ''}
       </div>
       <div class="loja-info">
         <h3>${esc(s.name)}</h3>
         <p>${esc(s.description || s.category)}</p>
         <div class="loja-meta">
-          ${s.rating ? `<span class="nota">★ ${s.rating}</span>` : ''}
+          <span class="nota">${esc(ratingTexto(s))}</span>
           ${s.deliveryTime ? `<span class="tempo">🛵 ${esc(s.deliveryTime)}</span>` : ''}
           ${horarioTexto(s) ? `<span class="tempo">${esc(horarioTexto(s))}</span>` : ''}
           <span class="taxa">${s.pendingOwner || !paymentEnabled(s) ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
@@ -68,7 +74,7 @@ function renderMenu() {
   const cats = [...new Set(menuItems.map((i) => i.category))];
   $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
     <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.pendingOwner ? '<span class="badge">EM BREVE</span>' : current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
-    <div class="sub">${esc(current.description)}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : !paymentEnabled(current) ? '<br><b>Essa loja ainda não liberou pagamento no app — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
+    <div class="sub">${esc(current.description)} • ${esc(ratingTexto(current))}${current.topRated ? ' • ⭐ Mais bem avaliada' : ''}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : !paymentEnabled(current) ? '<br><b>Essa loja ainda não liberou pagamento no app — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
     ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
       <div class="item ${i.available ? '' : 'closed'}">
         ${i.image ? `<img src="${esc(i.image)}" alt="">` : ''}
@@ -89,6 +95,7 @@ function changeQty(id, delta) {
   const q = cartQty(id) + delta;
   if (q <= 0) delete cart.items[id]; else cart.items[id] = { id, name: item.name, price: item.price, qty: q };
   localStorage.setItem('cf_cart', JSON.stringify(cart));
+  appliedCoupon = null;
   renderMenu();
 }
 function cartTotals() {
@@ -142,12 +149,49 @@ async function mountCardBrick(store, total) {
     if (status) status.textContent = 'Não consegui abrir o pagamento com cartão. Tenta Pix.';
   }
 }
-function changeBairro() {
+function checkoutTotal(subtotal, fee) {
+  const discount = appliedCoupon && appliedCoupon.storeId === cart.storeId
+    ? Math.min(appliedCoupon.discount, subtotal) : 0;
+  return { discount, total: subtotal - discount + fee };
+}
+function refreshCheckoutTotals() {
   const { subtotal } = cartTotals();
-  const bairro = $('bairro').value, fee = bairros[bairro] ?? 0, total = subtotal + fee;
+  const bairro = $('bairro')?.value, fee = bairros[bairro] ?? 0;
+  const { discount, total } = checkoutTotal(subtotal, fee);
   if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span>`;
+  if ($('discountline')) $('discountline').innerHTML = discount > 0
+    ? `<span>🎟️ Cupom ${esc(appliedCoupon.code)}</span><span style="color:#1a9e54">−${brl(discount)}</span>` : '';
   if ($('totalline')) $('totalline').innerHTML = `<span>Total</span><span>${brl(total)}</span>`;
   if (cardBrick && cardBrick.update) cardBrick.update({ amount: Math.round(total * 100) / 100 });
+  return total;
+}
+function changeBairro() { refreshCheckoutTotals(); }
+/* Cupom no checkout: valida no servidor (subtotal pelos itens reais) e
+   mostra o desconto no total antes de pagar. Inválido não trava nada. */
+async function applyCoupon() {
+  const code = ($('couponcode')?.value || '').trim();
+  const msg = $('couponmsg');
+  if (!code) { if (msg) msg.textContent = 'Digita o código do cupom.'; return; }
+  try {
+    const d = await api('/api/coupons/validate', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ storeId: cart.storeId, code,
+        items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) }) });
+    appliedCoupon = { code: d.code, discount: d.discount, storeId: cart.storeId };
+    if (msg) msg.innerHTML = `✅ Cupom <b>${esc(d.code)}</b> aplicado: −${brl(d.discount)} `
+      + `<a href="#" onclick="removeCoupon();return false">tirar</a>`;
+    refreshCheckoutTotals();
+  } catch (e) {
+    appliedCoupon = null;
+    if (msg) msg.textContent = '❌ ' + e.message;
+    refreshCheckoutTotals();
+  }
+}
+function removeCoupon() {
+  appliedCoupon = null;
+  if ($('couponcode')) $('couponcode').value = '';
+  if ($('couponmsg')) $('couponmsg').textContent = '';
+  refreshCheckoutTotals();
 }
 function openCheckout(keep) {
   const { lines, subtotal } = cartTotals();
@@ -165,8 +209,17 @@ function openCheckout(keep) {
   $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
     ${lines.map((l) => `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
     <div class="line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
+    <div class="line" id="discountline"></div>
     <div class="line" id="feeline"><span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span></div>
-    <div class="line total" id="totalline"><span>Total</span><span>${brl(subtotal + fee)}</span></div>
+    <div class="line total" id="totalline"><span>Total</span><span>${brl(checkoutTotal(subtotal, fee).total)}</span></div>
+    <label>Cupom de desconto (opcional)</label>
+    <div style="display:flex;gap:8px">
+      <input id="couponcode" placeholder="Ex.: BEMVINDO5" autocapitalize="characters"
+        value="${esc(appliedCoupon && appliedCoupon.storeId === cart.storeId ? appliedCoupon.code : '')}" style="flex:1">
+      <button class="btn ghost" style="width:auto;margin:0" onclick="applyCoupon()">Aplicar</button>
+    </div>
+    <p class="muted" id="couponmsg">${appliedCoupon && appliedCoupon.storeId === cart.storeId
+      ? `✅ Cupom <b>${esc(appliedCoupon.code)}</b> aplicado: −${brl(appliedCoupon.discount)}` : ''}</p>
     <label>Seu nome</label><input id="cname" value="${esc(keep ? $('cname').value : saved.name || '')}">
     <label>Seu WhatsApp</label><input id="cwhats" inputmode="tel" value="${esc(keep ? $('cwhats').value : saved.whatsapp || '')}" placeholder="(82) 99999-9999">
     <label>Bairro</label><select id="bairro" onchange="changeBairro()">
@@ -184,13 +237,17 @@ function openCheckout(keep) {
     ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
     <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
   $('sheet').classList.add('open');
-  if (payment === 'cartao_credito' && canCard) mountCardBrick(store, subtotal + fee);
+  refreshCheckoutTotals();
+  if (payment === 'cartao_credito' && canCard) mountCardBrick(store, checkoutTotal(subtotal, fee).total);
+  /* Cupom já aplicado de antes: revalida com o carrinho atual. */
+  if (appliedCoupon && appliedCoupon.storeId === cart.storeId) applyCoupon();
 }
-function closeSheet() { unmountCardBrick(); stopPix(); $('sheet').classList.remove('open'); }
+function closeSheet() { unmountCardBrick(); stopPix(); if (typeof stopTracking === 'function') stopTracking(); $('sheet').classList.remove('open'); }
 async function submitOrder(cardData) {
   const body = { storeId: cart.storeId, customerName: $('cname').value.trim(),
     whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
     reference: $('cref').value.trim(), payment,
+    couponCode: appliedCoupon && appliedCoupon.storeId === cart.storeId ? appliedCoupon.code : '',
     email: (cardData && cardData.payer && cardData.payer.email) || $('cemail')?.value.trim() || '',
     items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
   if (payment === 'cartao_credito') {
@@ -207,6 +264,8 @@ async function submitOrder(cardData) {
     const d = await api('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     localStorage.setItem('cf_customer', JSON.stringify({ name: body.customerName, whatsapp: body.whatsapp, address: body.address, bairro: body.bairro, email: body.email }));
     cart = { storeId: null, items: {} }; localStorage.removeItem('cf_cart'); renderCartbar();
+    appliedCoupon = null;
+    localStorage.setItem('cf_last_order', JSON.stringify({ id: d.order.id, number: d.order.number, storeName: d.order.storeName }));
     const o = d.order;
     const txt = encodeURIComponent(`Olá, ${o.storeName}! Fiz o pedido #${o.number} no Coruripe Food.\n`
       + o.items.map((l) => `${l.qty}× ${l.name}`).join('\n')
@@ -220,10 +279,16 @@ async function submitOrder(cardData) {
         <div style="font-size:54px">${cardOk ? '💳' : '✅'}</div><h2 style="margin:10px 0">${cardOk ? 'Cartão aprovado!' : `Pedido #${o.number} enviado!`}</h2>
         <p class="muted">${cardOk ? `Pedido #${o.number} pago no cartão (1x). ` : ''}${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
         ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
+        <button class="btn" onclick="openTracking('${o.id}')">Acompanhar pedido</button>
         <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
     }
     if (current) renderMenu();
-  } catch (e) { toast(e.message); if (payment === 'cartao_credito') throw e; }
+  } catch (e) {
+    toast(e.message);
+    if (/cupom/i.test(e.message)) { appliedCoupon = null; refreshCheckoutTotals();
+      if ($('couponmsg')) $('couponmsg').textContent = '❌ ' + e.message + ' — tira o cupom ou tenta outro.'; }
+    if (payment === 'cartao_credito') throw e;
+  }
 }
 let pixTimer = null;
 function showPix(o, d, txt) {
@@ -236,6 +301,7 @@ function showPix(o, d, txt) {
     <button class="btn" onclick="copyPix()">Copiar código Pix</button>
     <p class="muted" id="pixstatus">⏳ Aguardando o pagamento cair…</p>
     ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
+    <button class="btn" onclick="openTracking('${o.id}')">Acompanhar pedido</button>
     <button class="btn ghost" onclick="stopPix();closeSheet();back()">Voltar pras lojas</button></div>`;
   stopPix();
   let tries = 0;
@@ -282,6 +348,84 @@ async function copyPix() {
   catch (e) { $('pixcode').select(); document.execCommand('copy'); toast('Código Pix copiado!'); }
 }
 load().catch((e) => toast(e.message));
+
+// ---------- acompanhar pedido + avaliar a loja ----------
+const ORDER_LABEL = { recebido: 'Pedido recebido', aceito: 'Loja aceitou',
+  preparando: 'Preparando', saiu: 'Saiu pra entrega', entregue: 'Entregue', recusado: 'Recusado' };
+function stopTracking() { if (trackTimer) { clearInterval(trackTimer); trackTimer = null; } }
+async function openTracking(orderId) {
+  stopPix(); stopTracking(); rateStars = 0;
+  const last = JSON.parse(localStorage.getItem('cf_last_order') || 'null');
+  const id = orderId || (last && last.id);
+  if (!id) return toast('Nenhum pedido pra acompanhar ainda.');
+  $('sheet').classList.add('open');
+  const render = async () => {
+    let o;
+    try { o = await api('/api/orders/' + id); }
+    catch (e) { $('sheetbox').innerHTML = '<p class="muted">Não consegui carregar o pedido.</p>'
+      + '<button class="btn ghost" onclick="closeSheet()">Fechar</button>'; stopTracking(); return; }
+    const steps = ['recebido', 'aceito', 'preparando', 'saiu', 'entregue'];
+    const idx = steps.indexOf(o.status);
+    $('sheetbox').innerHTML = `<h2 style="margin:0 0 6px">Pedido #${o.number} — ${esc(o.storeName)}</h2>
+      <p class="muted">Total ${brl(o.total)}${o.discount ? ` • 🎟️ cupom ${esc(o.couponCode)} −${brl(o.discount)}` : ''}</p>
+      ${o.status === 'recusado' ? '<p><b>❌ Pedido recusado pela loja.</b></p>'
+        : steps.map((st, i) => `<div class="line"><span>${i <= idx ? '✅' : '⬜'} ${ORDER_LABEL[st]}</span></div>`).join('')}
+      <div id="ratebox">${o.canRate ? rateHtml(o) : o.rated
+        ? '<p class="muted">⭐ Você já avaliou esse pedido. Obrigado!</p>' : ''}</div>
+      <button class="btn ghost" onclick="stopTracking();closeSheet();back()">Voltar pras lojas</button>`;
+    if (['entregue', 'recusado'].includes(o.status)) stopTracking();
+  };
+  await render();
+  trackTimer = setInterval(render, 10000);
+}
+function rateHtml(o) {
+  return `<div style="text-align:center;padding:14px 0">
+    <h3 style="margin:0 0 4px">Como foi o pedido?</h3>
+    <p class="muted">Avalia a ${esc(o.storeName)} de 1 a 5 estrelas</p>
+    <div id="stars" style="font-size:40px;letter-spacing:6px;cursor:pointer">
+      ${[1, 2, 3, 4, 5].map((n) => `<span onclick="setStars(${n})" data-star="${n}">☆</span>`).join('')}
+    </div>
+    <input id="ratecomment" placeholder="Comentário (opcional)" maxlength="200" style="margin-top:10px">
+    <button class="btn" onclick="submitRating('${o.id}')">Enviar avaliação</button></div>`;
+}
+function setStars(n) {
+  rateStars = n;
+  document.querySelectorAll('#stars [data-star]').forEach((el) => {
+    el.textContent = Number(el.dataset.star) <= n ? '★' : '☆';
+    el.style.color = Number(el.dataset.star) <= n ? '#f5a623' : '';
+  });
+}
+async function submitRating(orderId) {
+  if (!rateStars) return toast('Toca nas estrelas pra avaliar.');
+  try {
+    const d = await api('/api/orders/' + orderId + '/rating', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stars: rateStars, comment: $('ratecomment')?.value || '' }) });
+    $('ratebox').innerHTML = `<p style="text-align:center">⭐ <b>Obrigado pela avaliação!</b><br>`
+      + `<span class="muted">Nota da loja agora: ★ ${String(d.storeRating).replace('.', ',')} (${d.ratingCount})</span></p>`;
+    load();
+  } catch (e) { toast(e.message); }
+}
+/* Banner na home: pedido entregue esperando avaliação / acompanhar. */
+async function checkLastOrder() {
+  const last = JSON.parse(localStorage.getItem('cf_last_order') || 'null');
+  if (!last || document.getElementById('cf-last-order')) return;
+  try {
+    const o = await api('/api/orders/' + last.id);
+    if (o.rated || o.status === 'recusado') return;
+    const bar = document.createElement('button');
+    bar.id = 'cf-last-order';
+    bar.className = 'banner-loja';
+    bar.style.cssText = 'width:calc(100% - 36px);border:0;cursor:pointer;text-align:left;font:inherit';
+    bar.innerHTML = `<span class="emoji">${o.canRate ? '⭐' : '🛵'}</span><span><b>${o.canRate
+      ? 'Avalia teu pedido #' + o.number : 'Pedido #' + o.number + ' — ' + (ORDER_LABEL[o.status] || o.status)}</b>`
+      + `<small>${esc(o.storeName)} • toca pra ${o.canRate ? 'avaliar' : 'acompanhar'}</small></span><span class="seta">›</span>`;
+    bar.onclick = () => openTracking(o.id);
+    const storesEl = $('stores');
+    if (storesEl) storesEl.parentNode.insertBefore(bar, storesEl);
+  } catch (e) { /* sem banner */ }
+}
+checkLastOrder();
 
 // ---------- instalar na tela inicial ----------
 (function instalarApp() {

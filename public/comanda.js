@@ -49,6 +49,7 @@
       ${l.note ? `<div class="cmd-note">Obs: ${esc(l.note)}</div>` : ''}`).join('')}
     <div class="cmd-sep"></div>
     <div class="cmd-line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
+    ${o.discount ? `<div class="cmd-line"><span>Cupom ${esc(o.couponCode || '')}</span><span>-${brl(o.discount)}</span></div>` : ''}
     <div class="cmd-line"><span>${retirada ? 'Retirada' : 'Taxa de entrega'}</span><span>${brl(retirada ? 0 : o.deliveryFee)}</span></div>
     <div class="cmd-line cmd-total"><span>TOTAL</span><span>${brl(o.total)}</span></div>
     <div class="cmd-sep"></div>

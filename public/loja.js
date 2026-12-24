@@ -144,7 +144,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   $('pendingbox').innerHTML=myStore.pendingOwner
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera o pagamento (só Pix/cartão no app, comissão já separada). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
-  loadOrders();loadMp();loadItems();
+  loadOrders();loadMp();loadItems();loadRatings();
   setInterval(loadOrders,10000);
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
@@ -203,6 +203,7 @@ async function loadOrders(){
     <h3>Pedido #${o.number} <span class="status ${o.status}">${LABEL[o.status]}</span></h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}${l.note?`<br><span class="muted">Obs: ${esc(l.note)}</span>`:''}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
+    ${o.discount?`<div class="line"><span>🎟️ Cupom ${esc(o.couponCode)}</span><span>−${brl(o.discount)}</span></div>`:''}
     <div class="line"><span>Entrega (${esc(o.bairro)})</span><span>${brl(o.deliveryFee)}</span></div>
     <div class="line total"><span>Total</span><span>${brl(o.total)}</span></div>
     <p class="muted">👤 ${esc(o.customerName)} • ${esc(o.address)}, ${esc(o.bairro)}${o.reference?' • '+esc(o.reference):''}<br>
@@ -211,13 +212,51 @@ async function loadOrders(){
       :o.paymentStatus==='aguardando_cartao'?' • ⏳ aguardando cartão (só prepara quando aprovar)'
       :o.paymentStatus==='aguardando_pix'?' • ⏳ aguardando Pix':''
     }${o.paymentStatus==='pagamento_recusado'?(o.payment==='cartao_credito'?' • ❌ Cartão recusado':' • ❌ Pix recusado/expirado'):''}</p>
+    ${deliveryHtml(o)}
     <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
+    ${o.paymentStatus==='pago'&&['aceito','preparando'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+      ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
+    ${o.delivery&&o.delivery.status==='ofertada'
+      ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
+    ${o.delivery&&o.delivery.status==='entregue'&&o.delivery.payoutStatus!=='pago'
+      ?`<button class="btn small" onclick="courierPayout('${o.id}')">💸 Já fiz o Pix do entregador (${brl(o.courierAmount)})</button>`:''}
     <button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button>
     ${o.whatsapp?`<a href="https://wa.me/55${o.whatsapp}" target="_blank"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}</div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';
   }catch(e){if(/login/.test(e.message)){localStorage.removeItem('cf_store_token');location.reload();}}
 }
 
+const DELIVERY_LABEL={ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',
+  aceita:'🛵 Entregador aceitou, vem retirar',coletada:'🛵 Saiu com o entregador',
+  chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregue pelo entregador',cancelada:'Oferta cancelada'};
+function deliveryHtml(o){
+  if(!o.delivery||o.delivery.status==='cancelada')return '';
+  const d=o.delivery;
+  return `<p class="muted">${DELIVERY_LABEL[d.status]||d.status}`
+    +(d.courierName?` • <b>${esc(d.courierName)}</b>`:'')
+    +(d.courierWhatsapp?` • <a href="https://wa.me/${esc(d.courierWhatsapp)}" target="_blank">WhatsApp dele</a>`:'')
+    +`<br>Entregador recebe ${brl(o.courierAmount)} no Pix dele (taxa já paga no app; esse valor ficou na tua conta pra repassar)`
+    +(d.status==='entregue'?(d.payoutStatus==='pago'?' • ✅ repasse feito':' • ⏳ repasse pendente'):'')
+    +'</p>';
+}
+async function callCourier(id){try{const d=await api('/api/panel/orders/'+id+'/call-courier',{method:'POST',body:'{}'});
+  toast(d.couriersOnline?'🛵 Oferta enviada pra '+d.couriersOnline+' entregador(es) online!':'Oferta criada, mas nenhum entregador online agora.');
+  loadOrders();}catch(e){toast(e.message);}}
+async function cancelCourier(id){try{await api('/api/panel/orders/'+id+'/cancel-courier',{method:'POST',body:'{}'});loadOrders();}catch(e){toast(e.message);}}
+async function courierPayout(id){if(!confirm('Confirma que já fez o Pix do entregador?'))return;
+  try{await api('/api/panel/orders/'+id+'/courier-payout',{method:'POST',body:'{}'});
+  toast('Repasse marcado como pago.');loadOrders();}catch(e){toast(e.message);}}
+async function loadRatings(){
+  const box=$('ratingsbox');if(!box)return;
+  try{const d=await api('/api/panel/ratings');
+    box.innerHTML=(d.count>0
+      ?`<p><b style="font-size:22px">★ ${String(d.avg).replace('.',',')}</b> <span class="muted">média de ${d.count} avaliações — é essa nota que o cliente vê no app.</span></p>`
+      :'<p class="muted">Ainda sem avaliações: no app sua loja aparece como "Novo no app". Depois do pedido entregue, o cliente avalia de 1 a 5 estrelas.</p>')
+      +d.ratings.slice(0,10).map(r=>`<div style="border-top:1px solid var(--line);padding:8px 0">
+        <b>${'★'.repeat(r.stars)}${'☆'.repeat(5-r.stars)}</b> <span class="muted">${esc(r.customerName||'Cliente')} • pedido #${r.orderNumber} • ${new Date(r.createdAt).toLocaleDateString('pt-BR')}</span>
+        ${r.comment?`<br>${esc(r.comment)}`:''}</div>`).join('');
+  }catch(e){box.innerHTML='<p class="muted">Não consegui carregar as avaliações agora.</p>';}
+}
 async function loadItems(){
   try{const items=await api('/api/panel/items');
   $('items').innerHTML=items.length?items.map(i=>`<div style="border-top:1px solid var(--line);padding:10px 0">
