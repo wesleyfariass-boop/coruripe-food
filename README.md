@@ -16,7 +16,7 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
   funcionamento, conectar/desconectar o Mercado Pago, **alerta sonoro de
   pedido novo** e **imprimir comanda**.
-- `/entregador` — app exclusivo do entregador: cadastro (nome, WhatsApp,
+- `/entregador` — **Entrega Coruripe Food**, app exclusivo do entregador: cadastro (nome, WhatsApp,
   foto opcional, chave Pix, senha), login, **online/offline**, oferta de
   corrida com **alerta sonoro** (quem aceitar primeiro fica), etapas
   retirar na loja → cheguei no cliente → finalizar, ganhos e histórico.
@@ -24,7 +24,7 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (líquido) — não vê itens nem valor do pedido.
 - `/admin` — ADM do dono do app, só o geral: cadastrar loja pra reivindicar,
   **aprovar/ativar**, **comissão % de cada loja**, pedidos de todas em
-  leitura, **comissão do mês**, **🎟️ Cupons**, **🛵 Entregadores** (online
+  leitura, **comissão do mês**, **🎟️ Cupons**, **🛵 Entrega Coruripe Food** (online
   agora, corridas, ganhos, a receber), senha temporária pra repassar, apagar loja,
   trocar senha do ADM, **imprimir comanda**. Cardápio, dados, horário e
   senha das lojas dos outros ele **não edita** (decisão do Wesley em
@@ -211,7 +211,7 @@ validar com um pedido pequeno real antes de divulgar.
    cartão, conferir também a taxa do Mercado Pago do crédito, que sai da
    parte da loja antes da comissão.
 
-## Cupons, avaliação/ranking e entregador (2026-12-23)
+## Cupons, avaliação/ranking e Entrega Coruripe Food (2026-12-23)
 - **Cupons** (ADM → 🎟️ Cupons): o Wesley libera cupom de desconto em R$
   fixo ou % com **pedido mínimo** (ex.: R$5 off acima de R$50), pra todas
   as lojas ou uma específica, com validade e limite de usos opcionais;
@@ -241,7 +241,7 @@ validar com um pedido pequeno real antes de divulgar.
   comissão da entrega (`application_fee`). Vale pros próximos pedidos
   (cada pedido guarda o % da época), inclusive SENSHI (itens 0%, entrega
   divide igual). Comissão do mês mostra a parte da entrega separada.
-- **Entregador**: loja chama no painel pra pedido **pago** e
+- **Entrega Coruripe Food** (`/entregador`): loja chama no painel pra pedido **pago** e
   aceito/preparando; oferta vai pros online e quem aceitar primeiro fica
   (trava no servidor). Etapas sincronizam o pedido (coletada = saiu,
   entregue libera a avaliação). **Limitação do split**: o Mercado Pago
