@@ -176,11 +176,12 @@ function seedState() {
      vitrine antigas continuam fora. */
   const italian = italianBoxStoreAndItems();
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 1 },
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 1,
+      deliveryCommissionPct: 20 }, // % da taxa de entrega pro Wesley (resto é do entregador)
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
-        pixKey: '82 99111-6249', commissionPct: 0, deliveryTime: '40-60 min', rating: 4.9,
+        pixKey: '82 99111-6249', commissionPct: 0, deliveryTime: '40-60 min', rating: null,
         image: '/images/senshi/logo-senshi.jpg', isExample: false, open: true, sort: 1,
         opensAt: null, closesAt: null, manualOverride: null,
         passwordHash: sha('senshi123') },
@@ -188,6 +189,9 @@ function seedState() {
     ],
     items: [...items, ...italian.items],
     orders: [],
+    coupons: [], // cupons liberados pelo Wesley no ADM
+    couriers: [], // entregadores da plataforma
+    ratings: [], // avaliações dos clientes (1 por pedido entregue)
     orderSeq: 0,
   };
 }
@@ -233,7 +237,13 @@ async function initDb() {
     await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
     const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
     if (rows.length) { state = rows[0].data;
-      let dirty = migrateShowcaseStores(state);
+      let dirty = false;
+      if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
+      if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
+      if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
+      if (state.settings.deliveryCommissionPct === undefined) {
+        state.settings.deliveryCommissionPct = 20; dirty = true; }
+      dirty = migrateShowcaseStores(state) || dirty;
       dirty = migrateItalianBox(state) || dirty;
       // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
       if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
@@ -290,10 +300,91 @@ const storePaymentEnabled = (s) => !!(s && s.mp && s.mp.accessToken && mp.config
 const OWNER_STORE_ID = 'senshi';
 const adminCanEditStore = (s) => !!s && (s.id === OWNER_STORE_ID || !!s.mustChangePassword);
 const ADMIN_EDIT_BLOCKED = 'loja de outro dono: cardápio, dados, horário e senha só ele edita no painel da loja';
-const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, claimPassword, ...rest } = s;
+/* ---------- cupons (liberados pelo Wesley no ADM) ----------
+   Cupom pra trazer pedido extra: desconto em R$ ou % com pedido mínimo
+   (ex.: R$5 off acima de R$50), pra todas as lojas ou uma específica.
+   O desconto sai do subtotal dos itens (taxa de entrega fora) e a
+   comissão do Wesley é calculada sobre o valor COM desconto — o que o
+   cliente realmente paga pelos itens. Uso só conta em pedido PAGO. */
+/* Comissão da entrega: a taxa que o cliente paga se divide entre o
+   Wesley (% configurável no ADM, padrão 20%) e o entregador (o resto,
+   líquido pra ele). Split do Mercado Pago é 1:1 (loja + marketplace):
+   a comissão total do Wesley (itens + entrega) sai no application_fee;
+   a parte do entregador fica na conta da loja e é repassada pra ele
+   via Pix — o app registra quanto ele tem a receber (sem transferência
+   automática, que o MP não faz nesse modelo). */
+const deliveryCommissionPct = () => {
+  const v = Number(state.settings && state.settings.deliveryCommissionPct);
+  return Number.isFinite(v) ? Math.max(0, Math.min(90, v)) : 20;
+};
+const couponCodeNorm = (c) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+function couponDiscount(coupon, subtotal) {
+  const raw = coupon.type === 'percent' ? subtotal * coupon.value / 100 : coupon.value;
+  return money(Math.min(raw, subtotal)); // nunca passa do subtotal
+}
+function validateCoupon(codeRaw, store, subtotal) {
+  const code = couponCodeNorm(codeRaw);
+  if (!code) return { error: 'digita o código do cupom' };
+  const coupon = (state.coupons || []).find((c) => c.code === code);
+  if (!coupon || !coupon.active) return { error: 'cupom inválido ou desativado' };
+  if (coupon.storeId && coupon.storeId !== store.id)
+    return { error: 'esse cupom não vale pra essa loja' };
+  if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < Date.now())
+    return { error: 'esse cupom já venceu' };
+  if (coupon.maxUses && (coupon.uses || 0) >= coupon.maxUses)
+    return { error: 'esse cupom já acabou (limite de usos)' };
+  if (subtotal < (coupon.minOrder || 0))
+    return { error: 'esse cupom vale em pedido a partir de R$ '
+      + Number(coupon.minOrder).toFixed(2).replace('.', ',') + ' (sem a entrega)' };
+  const discount = couponDiscount(coupon, subtotal);
+  if (!(discount > 0)) return { error: 'cupom sem desconto nesse pedido' };
+  return { coupon, discount };
+}
+/* Conta o uso quando o pagamento aprova (uma vez só, via flag no pedido);
+   estorno/chargeback depois devolve o uso. Tentativa recusada não conta. */
+function couponCountUse(order, delta) {
+  if (!order.couponId) return;
+  const coupon = (state.coupons || []).find((c) => c.id === order.couponId);
+  if (coupon) coupon.uses = Math.max(0, (coupon.uses || 0) + delta);
+}
+/* ---------- avaliações e ranking ----------
+   Cliente avalia 1–5 estrelas depois do pedido entregue, sem conta,
+   uma avaliação por pedido. Nota da loja = média REAL das avaliações;
+   sem avaliação, sem nota (nada de nota inventada). Ranking: SENSHI
+   sempre no topo; as outras ordenam por nota (mínimo de avaliações pra
+   não distorcer), depois quantidade e ordem manual. */
+const RATING_MIN_RANK = 3;
+function storeRating(storeId) {
+  const list = (state.ratings || []).filter((r) => r.storeId === storeId);
+  if (!list.length) return { avg: null, count: 0 };
+  return { avg: Math.round(list.reduce((a, r) => a + r.stars, 0) / list.length * 10) / 10,
+    count: list.length };
+}
+function rankStores(list) {
+  const withRating = list.map((s) => ({ s, r: storeRating(s.id) }));
+  const eligible = withRating.filter((x) => x.r.count >= RATING_MIN_RANK)
+    .sort((a, b) => b.r.avg - a.r.avg || b.r.count - a.r.count);
+  const topId = eligible.length ? eligible[0].s.id : null;
+  /* Ordem geral pelo ranking: melhor nota primeiro. Faixas: avaliadas
+     com o mínimo (nota confiável), avaliadas com poucas, sem avaliação
+     por último (sem nota inventada). SENSHI fica em destaque no topo. */
+  const tier = (x) => x.r.count >= RATING_MIN_RANK ? 0 : x.r.count > 0 ? 1 : 2;
+  const rest = withRating.filter((x) => x.s.id !== OWNER_STORE_ID).sort((a, b) => {
+    if (tier(a) !== tier(b)) return tier(a) - tier(b);
+    if (tier(a) < 2 && b.r.avg !== a.r.avg) return b.r.avg - a.r.avg;
+    if (tier(a) < 2 && b.r.count !== a.r.count) return b.r.count - a.r.count;
+    return (a.s.sort || 99) - (b.s.sort || 99);
+  });
+  const senshi = withRating.find((x) => x.s.id === OWNER_STORE_ID);
+  return [...(senshi ? [senshi] : []), ...rest]
+    .map((x) => ({ store: x.s, topRated: x.s.id === topId }));
+}
+const publicStore = (s, admin, extra) => { const { passwordHash, mp: mpConn, ownerName, claimPassword, ...rest } = s;
   /* claimPassword (senha temporária da loja aguardando dono) SÓ pro ADM,
      pro Wesley repassar; some quando o dono troca a senha. */
-  return { ...rest, mustChangePassword: !!s.mustChangePassword,
+  const rating = storeRating(s.id);
+  return { ...rest, rating: rating.avg, ratingCount: rating.count,
+    topRated: !!(extra && extra.topRated), mustChangePassword: !!s.mustChangePassword,
     ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '',
       adminEditable: adminCanEditStore(s) } : {}),
     open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
@@ -357,9 +448,11 @@ async function mpSellerToken(store) {
 function mpApplyPaymentStatus(order, status) {
   if (!order.mp) return;
   order.mp.status = status;
-  if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString(); }
+  if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString();
+    if (order.couponId && !order.couponCounted) { order.couponCounted = true; couponCountUse(order, 1); } }
   else if (['rejected', 'cancelled'].includes(status)) order.paymentStatus = 'pagamento_recusado';
-  else if (['refunded', 'charged_back'].includes(status)) order.paymentStatus = 'estornado';
+  else if (['refunded', 'charged_back'].includes(status)) { order.paymentStatus = 'estornado';
+    if (order.couponId && order.couponCounted) { order.couponCounted = false; couponCountUse(order, -1); } }
   else if (order.paymentStatus !== 'pago')
     order.paymentStatus = (order.mp.method === 'card' || order.payment === 'cartao_credito')
       ? 'aguardando_cartao' : 'aguardando_pix';
@@ -377,7 +470,7 @@ async function mpRefreshOrder(order) {
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
 app.get('/api/bairros', (req, res) => res.json(BAIRROS));
 app.get('/api/stores', (req, res) => res.json(
-  [...state.stores].sort((a, b) => a.sort - b.sort).map((s) => publicStore(s))));
+  rankStores(state.stores).map((x) => publicStore(x.store, false, x))));
 
 /* Cadastro público: qualquer dono cadastra a própria loja sozinho.
    Nasce PENDENTE (pendingOwner/EM BREVE, sem pedido) até o Wesley
@@ -484,13 +577,34 @@ app.post('/api/orders', async (req, res) => {
   }
   const subtotal = money(lines.reduce((a, l) => a + l.price * l.qty, 0));
   const deliveryFee = BAIRROS[b.bairro];
+  /* Cupom (opcional): servidor valida tudo de novo aqui — código, loja,
+     validade, mínimo e limite. Inválido = erro claro, sem criar pedido
+     (cliente tira o cupom e pede normal). Desconto só nos itens. */
+  let coupon = null, discount = 0;
+  if (couponCodeNorm(b.couponCode)) {
+    const v = validateCoupon(b.couponCode, store, subtotal);
+    if (v.error) return res.status(400).json({ error: v.error, couponError: true });
+    coupon = v.coupon; discount = v.discount;
+  }
+  const itemsTotal = money(subtotal - discount);
+  const delivPct = deliveryCommissionPct();
+  const deliveryCommissionAmount = money(deliveryFee * delivPct / 100);
+  const courierAmount = money(deliveryFee - deliveryCommissionAmount);
   const order = {
     id: uid('ped'), number: ++state.orderSeq, storeId: store.id, storeName: store.name,
     customerName: String(b.customerName).slice(0, 80), whatsapp: String(b.whatsapp).replace(/\D/g, '').slice(0, 15),
     address: String(b.address).slice(0, 200), bairro: b.bairro, reference: String(b.reference || '').slice(0, 120),
     payment: b.payment, changeFor: null, // troco era do dinheiro na entrega (pedidos antigos mantêm o deles)
-    items: lines, subtotal, deliveryFee, total: money(subtotal + deliveryFee),
-    commissionPct: store.commissionPct, commissionAmount: money(subtotal * store.commissionPct / 100),
+    items: lines, subtotal, discount, couponId: coupon ? coupon.id : null,
+    couponCode: coupon ? coupon.code : '', couponCounted: false,
+    deliveryFee, total: money(itemsTotal + deliveryFee),
+    commissionPct: store.commissionPct,
+    /* Comissão sobre o que o cliente realmente paga pelos itens (com
+       desconto), nunca maior que o total do pedido. */
+    commissionAmount: Math.min(money(itemsTotal * store.commissionPct / 100),
+      money(itemsTotal + deliveryFee)),
+    deliveryCommissionPct: delivPct, deliveryCommissionAmount, courierAmount,
+    delivery: null, // entregador: preenchido quando a loja chama
     status: 'recebido', createdAt: new Date().toISOString(),
     paymentStatus: useMp ? 'aguardando_pix' : 'aguardando_cartao',
   };
@@ -498,25 +612,26 @@ app.post('/api/orders', async (req, res) => {
   if (useMp || useCard) {
     try {
       const token = await mpSellerToken(store);
+      const totalFee = money(order.commissionAmount + order.deliveryCommissionAmount);
       if (useMp) {
         const pay = await mp.createPixPayment({ sellerToken: token, amount: order.total,
-          applicationFee: order.commissionAmount,
+          applicationFee: totalFee,
           description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
           externalReference: order.id, payerEmail });
         order.mp = { paymentId: pay.paymentId, status: pay.status, method: 'pix',
-          applicationFee: order.commissionAmount, qrCode: pay.qrCode,
+          applicationFee: totalFee, qrCode: pay.qrCode,
           qrCodeBase64: pay.qrCodeBase64, ticketUrl: pay.ticketUrl };
         mpApplyPaymentStatus(order, pay.status);
       } else {
         const pay = await mp.createCardPayment({ sellerToken: token, amount: order.total,
-          applicationFee: order.commissionAmount,
+          applicationFee: totalFee,
           description: 'Coruripe Food pedido #' + order.number + ' - ' + store.name,
           externalReference: order.id, payerEmail, cardToken: cardData.token,
           paymentMethodId: cardData.paymentMethodId, issuerId: cardData.issuerId,
           identification: cardData.identification });
         order.mp = { paymentId: pay.paymentId, status: pay.status, method: 'card',
           paymentMethodId: cardData.paymentMethodId, installments: 1,
-          applicationFee: order.commissionAmount };
+          applicationFee: totalFee };
         mpApplyPaymentStatus(order, pay.status);
         /* Recusado na hora: não vira pedido pra loja nem comissão a cobrar.
            Cliente tenta outro cartão/Pix com o carrinho intacto. */
@@ -545,8 +660,63 @@ app.post('/api/orders', async (req, res) => {
 app.get('/api/orders/:id', (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
-  res.json({ id: o.id, number: o.number, storeName: o.storeName, status: o.status,
-    paymentStatus: o.paymentStatus || 'na_entrega', total: o.total, createdAt: o.createdAt });
+  res.json({ id: o.id, number: o.number, storeId: o.storeId, storeName: o.storeName, status: o.status,
+    paymentStatus: o.paymentStatus || 'na_entrega', total: o.total, createdAt: o.createdAt,
+    discount: o.discount || 0, couponCode: o.couponCode || '',
+    rated: !!o.ratingId, canRate: o.status === 'entregue' && !o.ratingId,
+    deliveryStatus: o.delivery ? o.delivery.status : null,
+    courierName: o.delivery ? (o.delivery.courierName || '') : '' });
+});
+/* Preview do cupom no checkout: calcula o subtotal pelos itens reais do
+   cardápio (nunca confia no valor que o cliente manda). O pedido valida
+   tudo de novo ao criar. Limite simples anti-chute de código. */
+const couponHits = new Map();
+app.post('/api/coupons/validate', (req, res) => {
+  const ip = req.ip || 'sem-ip';
+  const now = Date.now();
+  const hits = (couponHits.get(ip) || []).filter((t) => now - t < 3600e3);
+  if (hits.length >= 60) return res.status(429).json({ error: 'muitas tentativas de cupom, espera um pouco' });
+  hits.push(now); couponHits.set(ip, hits);
+  const b = req.body || {};
+  const store = findStore(b.storeId);
+  if (!store) return res.status(404).json({ error: 'loja não encontrada' });
+  if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'carrinho vazio' });
+  let subtotal = 0;
+  for (const it of b.items) {
+    const item = state.items.find((i) => i.id === it.id && i.storeId === store.id);
+    const qty = Math.max(1, Math.min(50, parseInt(it.qty, 10) || 1));
+    if (!item || !item.available) return res.status(400).json({ error: 'item indisponível no carrinho' });
+    subtotal += item.price * qty;
+  }
+  subtotal = money(subtotal);
+  const v = validateCoupon(b.code, store, subtotal);
+  if (v.error) return res.status(400).json({ error: v.error, couponError: true });
+  res.json({ ok: true, code: v.coupon.code, discount: v.discount, subtotal,
+    itemsTotal: money(subtotal - v.discount) });
+});
+/* Avaliar a loja: só pedido entregue, uma vez por pedido, sem conta —
+   o link/id do pedido é a chave. Estrelas 1–5 + comentário opcional. */
+app.post('/api/orders/:id/rating', async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  const stars = Number((req.body || {}).stars);
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5)
+    return res.status(400).json({ error: 'avalia de 1 a 5 estrelas' });
+  if (o.status !== 'entregue')
+    return res.status(400).json({ error: 'só dá pra avaliar depois que o pedido for entregue' });
+  if (o.ratingId) return res.status(409).json({ error: 'esse pedido já foi avaliado' });
+  const rating = { id: uid('aval'), orderId: o.id, orderNumber: o.number,
+    storeId: o.storeId, stars,
+    comment: String((req.body || {}).comment || '').trim().slice(0, 200),
+    customerName: String(o.customerName || '').trim().split(/\s+/)[0] || '',
+    createdAt: new Date().toISOString() };
+  state.ratings = state.ratings || [];
+  state.ratings.push(rating);
+  o.ratingId = rating.id;
+  await save();
+  const agg = storeRating(o.storeId);
+  res.status(201).json({ ok: true, rating: { stars, comment: rating.comment },
+    storeRating: agg.avg, ratingCount: agg.count });
 });
 /* Polling do pagamento no app (Pix/cartão): confere no Mercado Pago e
    devolve status (+ QR quando Pix). Webhook faz o mesmo caminho. */
@@ -760,6 +930,18 @@ app.delete('/api/panel/items/:id', needStoreOrAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
+/* Avaliações recentes: dono vê as da loja dele (com a nota média);
+   token de ADM vê as de todas (ou de uma loja via ?storeId=). */
+app.get('/api/panel/ratings', needStoreOrAdmin, (req, res) => {
+  let list = [...(state.ratings || [])].reverse();
+  if (req.auth.role === 'store') list = list.filter((r) => r.storeId === req.auth.storeId);
+  else if (req.query.storeId) list = list.filter((r) => r.storeId === req.query.storeId);
+  const storeId = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
+  const agg = storeId ? storeRating(storeId) : { avg: null, count: list.length };
+  res.json({ avg: agg.avg, count: agg.count,
+    ratings: list.slice(0, 50).map((r) => ({ ...r,
+      storeName: (findStore(r.storeId) || {}).name || '' })) });
+});
 app.get('/api/panel/mp/status', needStoreOrAdmin, (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
   const s = findStore(id);
@@ -788,6 +970,212 @@ app.post('/api/panel/mp/disconnect', needStoreOrAdmin, async (req, res) => {
   delete s.mp;
   await save();
   res.json({ ok: true, connected: false });
+});
+
+// ---------- entregadores da plataforma ----------
+/* App do entregador (/entregador), igual ao do SENSHI: cadastro próprio,
+   online/offline, loja chama pra pedido pago/pronto, oferta vai pros
+   online e quem aceitar primeiro fica. Na oferta ele vê loja, bairro/
+   endereço resumido e quanto ELE recebe (líquido, já sem a comissão da
+   entrega do Wesley) — não vê itens nem valor do pedido. A taxa já foi
+   paga no app; a parte dele fica na conta da loja (split MP é 1:1) e é
+   repassada via Pix na chave dele — aqui fica o registro do a receber. */
+const needCourier = (req, res, next) => {
+  const p = auth(req, ['courier']);
+  if (!p) return res.status(401).json({ error: 'login do entregador necessário' });
+  const courier = (state.couriers || []).find((c) => c.id === p.storeId);
+  if (!courier || courier.active === false)
+    return res.status(401).json({ error: 'entregador não encontrado ou desativado' });
+  req.courier = courier; next();
+};
+const courierOnlineNow = (c) => !!c.online
+  && Date.now() - new Date(c.lastSeenAt || 0).getTime() < 2 * 60000;
+function courierEarnings(courierId) {
+  const done = state.orders.filter((o) => o.delivery
+    && o.delivery.courierId === courierId && o.delivery.status === 'entregue');
+  const today = new Date().toISOString().slice(0, 10);
+  const sum = (list) => money(list.reduce((a, o) => a + (o.courierAmount || 0), 0));
+  return { deliveries: done.length,
+    today: sum(done.filter((o) => (o.delivery.deliveredAt || '').startsWith(today))),
+    total: sum(done),
+    pending: sum(done.filter((o) => o.delivery.payoutStatus !== 'pago')),
+    received: sum(done.filter((o) => o.delivery.payoutStatus === 'pago')) };
+}
+const publicCourier = (c, admin) => ({ id: c.id, name: c.name, whatsapp: c.whatsapp,
+  photo: c.photo || '', pixKey: c.pixKey || '', online: courierOnlineNow(c),
+  active: c.active !== false, createdAt: c.createdAt,
+  earnings: courierEarnings(c.id),
+  currentOrderId: (state.orders.find((o) => o.delivery && o.delivery.courierId === c.id
+    && ['aceita', 'coletada', 'chegou'].includes(o.delivery.status)) || {}).id || null });
+const offerView = (o) => { const store = findStore(o.storeId) || {};
+  return { orderId: o.id, number: o.number, storeName: o.storeName,
+    storeAddress: store.address || '', bairro: o.bairro,
+    addressResumo: String(o.address || '').split(',')[0].trim(),
+    courierAmount: o.courierAmount || 0, offeredAt: o.delivery.offeredAt }; };
+const deliveryView = (o) => ({ orderId: o.id, number: o.number, storeName: o.storeName,
+  storeAddress: (findStore(o.storeId) || {}).address || '',
+  storeWhatsapp: (findStore(o.storeId) || {}).whatsapp || '',
+  customerName: o.customerName, customerWhatsapp: o.whatsapp,
+  address: o.address, bairro: o.bairro, reference: o.reference || '',
+  courierAmount: o.courierAmount || 0, status: o.delivery.status,
+  payoutStatus: o.delivery.payoutStatus || 'pendente' });
+
+const courierHits = new Map();
+app.post('/api/courier/signup', async (req, res) => {
+  const ip = req.ip || 'sem-ip';
+  const now = Date.now();
+  const hits = (courierHits.get(ip) || []).filter((t) => now - t < 3600e3);
+  if (hits.length >= 20) return res.status(429).json({ error: 'muitos cadastros seguidos, tenta daqui a pouco' });
+  hits.push(now); courierHits.set(ip, hits);
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 80);
+  let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
+  if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = '55' + whatsapp;
+  const pixKey = String(b.pixKey || '').trim().slice(0, 120);
+  const password = String(b.password || '');
+  const photo = String(b.photo || '');
+  if (name.length < 2) return res.status(400).json({ error: 'bota teu nome' });
+  if (!/^55\d{10,11}$/.test(whatsapp)) return res.status(400).json({ error: 'WhatsApp inválido — usa DDD + número' });
+  if (!pixKey) return res.status(400).json({ error: 'bota tua chave Pix pra receber as entregas' });
+  if (password.length < 6) return res.status(400).json({ error: 'senha precisa de pelo menos 6 caracteres' });
+  if (photo && !(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(photo) && photo.length <= 400000)
+    && !/^https:\/\//.test(photo))
+    return res.status(400).json({ error: 'foto inválida' });
+  state.couriers = state.couriers || [];
+  if (state.couriers.some((c) => c.whatsapp === whatsapp))
+    return res.status(409).json({ error: 'já tem entregador cadastrado com esse WhatsApp — faz login' });
+  const courier = { id: uid('ent'), name, whatsapp, pixKey, photo,
+    passwordHash: sha(password), online: false, active: true,
+    lastSeenAt: new Date().toISOString(), createdAt: new Date().toISOString() };
+  state.couriers.push(courier);
+  await save();
+  res.status(201).json({ token: makeToken('courier', courier.id), courier: publicCourier(courier) });
+});
+app.post('/api/courier/login', (req, res) => {
+  const b = req.body || {};
+  let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
+  if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = '55' + whatsapp;
+  const courier = (state.couriers || []).find((c) => c.whatsapp === whatsapp);
+  if (!courier || sha(b.password || '') !== courier.passwordHash)
+    return res.status(401).json({ error: 'WhatsApp ou senha incorreta' });
+  if (courier.active === false) return res.status(403).json({ error: 'cadastro desativado — fala com o dono do app' });
+  res.json({ token: makeToken('courier', courier.id), courier: publicCourier(courier) });
+});
+async function courierHeartbeat(courier) {
+  const last = new Date(courier.lastSeenAt || 0).getTime();
+  courier.lastSeenAt = new Date().toISOString();
+  if (Date.now() - last > 60000) await save();
+}
+app.get('/api/courier/me', needCourier, async (req, res) => {
+  await courierHeartbeat(req.courier);
+  const current = state.orders.find((o) => o.delivery
+    && o.delivery.courierId === req.courier.id
+    && ['aceita', 'coletada', 'chegou'].includes(o.delivery.status));
+  const history = [...state.orders].reverse().filter((o) => o.delivery
+    && o.delivery.courierId === req.courier.id && o.delivery.status === 'entregue')
+    .slice(0, 20).map(deliveryView);
+  res.json({ courier: publicCourier(req.courier),
+    current: current ? deliveryView(current) : null, history });
+});
+app.patch('/api/courier/online', needCourier, async (req, res) => {
+  req.courier.online = !!(req.body || {}).online;
+  req.courier.lastSeenAt = new Date().toISOString();
+  await save();
+  res.json({ courier: publicCourier(req.courier) });
+});
+app.get('/api/courier/offers', needCourier, async (req, res) => {
+  await courierHeartbeat(req.courier);
+  if (!req.courier.online) return res.json({ online: false, offers: [] });
+  const busy = state.orders.some((o) => o.delivery
+    && o.delivery.courierId === req.courier.id
+    && ['aceita', 'coletada', 'chegou'].includes(o.delivery.status));
+  const offers = busy ? [] : state.orders
+    .filter((o) => o.delivery && o.delivery.status === 'ofertada')
+    .map(offerView);
+  res.json({ online: true, busy, offers });
+});
+app.post('/api/courier/offers/:orderId/accept', needCourier, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.orderId);
+  if (!o || !o.delivery) return res.status(404).json({ error: 'oferta não encontrada' });
+  if (!req.courier.online) return res.status(400).json({ error: 'fica online pra aceitar corrida' });
+  const busy = state.orders.some((x) => x.delivery
+    && x.delivery.courierId === req.courier.id
+    && ['aceita', 'coletada', 'chegou'].includes(x.delivery.status));
+  if (busy) return res.status(409).json({ error: 'termina a corrida atual primeiro' });
+  /* Quem aceitar primeiro fica: checa e atribui sem await no meio. */
+  if (o.delivery.status !== 'ofertada' || o.delivery.courierId)
+    return res.status(409).json({ error: 'outro entregador já pegou essa corrida' });
+  o.delivery.status = 'aceita';
+  o.delivery.courierId = req.courier.id;
+  o.delivery.courierName = req.courier.name;
+  o.delivery.courierWhatsapp = req.courier.whatsapp;
+  o.delivery.acceptedAt = new Date().toISOString();
+  await save();
+  res.json({ delivery: deliveryView(o) });
+});
+app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.orderId);
+  if (!o || !o.delivery || o.delivery.courierId !== req.courier.id)
+    return res.status(404).json({ error: 'corrida não encontrada' });
+  const step = (req.body || {}).step;
+  const flow = { aceita: 'coletada', coletada: 'chegou', chegou: 'entregue' };
+  if (flow[o.delivery.status] !== step)
+    return res.status(400).json({ error: 'etapa fora de ordem' });
+  o.delivery.status = step;
+  const nowIso = new Date().toISOString();
+  if (step === 'coletada') { o.delivery.collectedAt = nowIso; o.status = 'saiu'; }
+  if (step === 'chegou') o.delivery.arrivedAt = nowIso;
+  if (step === 'entregue') { o.delivery.deliveredAt = nowIso; o.status = 'entregue'; }
+  await save();
+  res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
+});
+/* Loja chama entregador pra pedido pago e aceito/preparando. */
+app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  if (req.auth.role === 'store' && o.storeId !== req.auth.storeId)
+    return res.status(403).json({ error: 'pedido de outra loja' });
+  if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'quem chama o entregador é o dono da loja, no painel dele' });
+  if (o.paymentStatus !== 'pago')
+    return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago' });
+  if (!['aceito', 'preparando'].includes(o.status))
+    return res.status(400).json({ error: 'aceita o pedido primeiro, depois chama o entregador' });
+  if (o.delivery && o.delivery.status !== 'cancelada')
+    return res.status(409).json({ error: 'já tem entregador chamado pra esse pedido' });
+  o.delivery = { status: 'ofertada', courierId: null, courierName: '',
+    courierWhatsapp: '', offeredAt: new Date().toISOString(),
+    payoutStatus: 'pendente', paidAt: null };
+  await save();
+  const online = (state.couriers || []).filter(courierOnlineNow).length;
+  res.json({ order: panelOrder(o), couriersOnline: online });
+});
+app.post('/api/panel/orders/:id/cancel-courier', needStoreOrAdmin, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  if (req.auth.role === 'store' && o.storeId !== req.auth.storeId)
+    return res.status(403).json({ error: 'pedido de outra loja' });
+  if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'quem mexe na entrega é o dono da loja, no painel dele' });
+  if (!o.delivery || o.delivery.status !== 'ofertada')
+    return res.status(400).json({ error: 'só cancela oferta que ninguém aceitou ainda' });
+  o.delivery.status = 'cancelada';
+  await save();
+  res.json({ order: panelOrder(o) });
+});
+/* Repasse da parte do entregador: a loja (que ficou com o valor no split)
+   faz o Pix na chave dele e marca aqui; ADM também pode marcar. */
+app.post('/api/panel/orders/:id/courier-payout', needStoreOrAdmin, async (req, res) => {
+  const o = state.orders.find((x) => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
+  if (req.auth.role === 'store' && o.storeId !== req.auth.storeId)
+    return res.status(403).json({ error: 'pedido de outra loja' });
+  if (!o.delivery || o.delivery.status !== 'entregue')
+    return res.status(400).json({ error: 'só marca repasse de corrida entregue' });
+  o.delivery.payoutStatus = 'pago';
+  o.delivery.paidAt = new Date().toISOString();
+  await save();
+  res.json({ order: panelOrder(o) });
 });
 
 // ---------- ADM do dono ----------
@@ -927,6 +1315,74 @@ app.delete('/api/admin/items/:id', needAdmin, async (req, res) => {
   await save();
   res.json({ ok: true });
 });
+/* Cupons no ADM (geral do app, só o Wesley libera): criar, listar com
+   usos, ativar/desativar, editar e apagar. */
+const publicCoupon = (c) => ({ ...c, storeName: c.storeId
+  ? ((findStore(c.storeId) || {}).name || c.storeId) : '' });
+function parseCoupon(b, current) {
+  const base = current || {};
+  const code = couponCodeNorm(b.code !== undefined ? b.code : base.code);
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,29}$/.test(code))
+    return { error: 'código do cupom: 3 a 30 letras/números, sem espaço (ex.: BEMVINDO5)' };
+  const type = b.type !== undefined ? b.type : base.type;
+  if (!['valor', 'percent'].includes(type))
+    return { error: 'tipo do cupom: desconto em R$ ou em %' };
+  const value = money(b.value !== undefined ? b.value : base.value);
+  if (!(value > 0)) return { error: 'valor do desconto precisa ser maior que zero' };
+  if (type === 'percent' && value > 100) return { error: 'desconto em % no máximo 100%' };
+  if (type === 'valor' && value > 1000) return { error: 'desconto em R$ muito alto (máx. R$ 1.000)' };
+  const minOrder = money(b.minOrder !== undefined ? b.minOrder : (base.minOrder || 0));
+  if (minOrder < 0) return { error: 'pedido mínimo inválido' };
+  let maxUses = b.maxUses !== undefined ? b.maxUses : base.maxUses;
+  maxUses = (maxUses === null || maxUses === '' || maxUses === undefined) ? null
+    : parseInt(maxUses, 10);
+  if (maxUses !== null && !(maxUses >= 1)) return { error: 'limite de usos inválido' };
+  let expiresAt = b.expiresAt !== undefined ? b.expiresAt : base.expiresAt;
+  if (!expiresAt) expiresAt = null;
+  else {
+    const d = String(expiresAt).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(d + 'T12:00:00-03:00')))
+      return { error: 'validade inválida' };
+    expiresAt = d + 'T23:59:59-03:00'; // vale até o fim do dia (Maceio)
+  }
+  const storeId = b.storeId !== undefined ? (b.storeId || null) : (base.storeId || null);
+  if (storeId && !findStore(storeId)) return { error: 'loja do cupom não encontrada' };
+  return { code, type, value, minOrder, maxUses, expiresAt, storeId };
+}
+app.get('/api/admin/coupons', needAdmin, (req, res) =>
+  res.json([...(state.coupons || [])].reverse().map(publicCoupon)));
+app.post('/api/admin/coupons', needAdmin, async (req, res) => {
+  const parsed = parseCoupon(req.body || {});
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  state.coupons = state.coupons || [];
+  if (state.coupons.some((c) => c.code === parsed.code))
+    return res.status(409).json({ error: 'já existe um cupom com esse código' });
+  const coupon = { id: uid('cupom'), ...parsed, uses: 0,
+    active: (req.body || {}).active !== false, createdAt: new Date().toISOString() };
+  state.coupons.push(coupon);
+  await save();
+  res.status(201).json(publicCoupon(coupon));
+});
+app.patch('/api/admin/coupons/:id', needAdmin, async (req, res) => {
+  const coupon = (state.coupons || []).find((c) => c.id === req.params.id);
+  if (!coupon) return res.status(404).json({ error: 'cupom não encontrado' });
+  const b = req.body || {};
+  if (Object.keys(b).some((k) => k !== 'active')) {
+    const parsed = parseCoupon(b, coupon);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    if (state.coupons.some((c) => c.id !== coupon.id && c.code === parsed.code))
+      return res.status(409).json({ error: 'já existe um cupom com esse código' });
+    Object.assign(coupon, parsed);
+  }
+  if (b.active !== undefined) coupon.active = !!b.active;
+  await save();
+  res.json(publicCoupon(coupon));
+});
+app.delete('/api/admin/coupons/:id', needAdmin, async (req, res) => {
+  state.coupons = (state.coupons || []).filter((c) => c.id !== req.params.id);
+  await save();
+  res.json({ ok: true });
+});
 /* Comissão do mês: pedidos não recusados, comissão sobre o subtotal
    (sem a taxa de entrega). ?month=2026-12 (padrão: mês atual). */
 app.get('/api/admin/commission', needAdmin, (req, res) => {
@@ -941,13 +1397,61 @@ app.get('/api/admin/commission', needAdmin, (req, res) => {
     return { storeId: s.id, storeName: s.name, isExample: s.isExample, pendingOwner: !!s.pendingOwner,
       commissionPct: s.commissionPct, orders: orders.length,
       mpConnected: !!(s.mp && s.mp.accessToken),
-      sales: money(orders.reduce((a, o) => a + o.subtotal, 0)),
+      sales: money(orders.reduce((a, o) => a + o.subtotal - (o.discount || 0), 0)),
+      discounts: money(orders.reduce((a, o) => a + (o.discount || 0), 0)),
       commissionReceived: money(received.reduce((a, o) => a + o.commissionAmount, 0)),
-      commissionDue: money(due.reduce((a, o) => a + o.commissionAmount, 0)) };
+      commissionDue: money(due.reduce((a, o) => a + o.commissionAmount, 0)),
+      deliveryCommissionReceived: money(received.reduce((a, o) => a + (o.deliveryCommissionAmount || 0), 0)),
+      deliveryCommissionDue: money(due.reduce((a, o) => a + (o.deliveryCommissionAmount || 0), 0)) };
   });
-  res.json({ month, rows,
-    totalDue: money(rows.reduce((a, r) => a + r.commissionDue, 0)),
-    totalReceived: money(rows.reduce((a, r) => a + r.commissionReceived, 0)) });
+  res.json({ month, deliveryCommissionPct: deliveryCommissionPct(), rows,
+    totalDue: money(rows.reduce((a, r) => a + r.commissionDue + r.deliveryCommissionDue, 0)),
+    totalReceived: money(rows.reduce((a, r) => a + r.commissionReceived + r.deliveryCommissionReceived, 0)) });
+});
+/* Config geral do app no ADM: % da taxa de entrega que é do Wesley
+   (padrão 20%; o resto é do entregador, líquido na oferta). */
+app.get('/api/admin/settings', needAdmin, (req, res) =>
+  res.json({ deliveryCommissionPct: deliveryCommissionPct() }));
+app.patch('/api/admin/settings', needAdmin, async (req, res) => {
+  const v = Number((req.body || {}).deliveryCommissionPct);
+  if (!Number.isFinite(v) || v < 0 || v > 90)
+    return res.status(400).json({ error: 'porcentagem da entrega inválida (0 a 90%)' });
+  state.settings.deliveryCommissionPct = money(v);
+  await save();
+  res.json({ deliveryCommissionPct: deliveryCommissionPct() });
+});
+/* Entregadores no ADM: lista, online agora, corridas, ganhos e a
+   receber; marcar repasse pago (baixa tudo que está pendente dele). */
+app.get('/api/admin/couriers', needAdmin, (req, res) => {
+  const list = (state.couriers || []).map((c) => publicCourier(c, true));
+  res.json({ onlineNow: list.filter((c) => c.online).length,
+    deliveryCommissionPct: deliveryCommissionPct(), couriers: list });
+});
+app.patch('/api/admin/couriers/:id', needAdmin, async (req, res) => {
+  const courier = (state.couriers || []).find((c) => c.id === req.params.id);
+  if (!courier) return res.status(404).json({ error: 'entregador não encontrado' });
+  if ((req.body || {}).active !== undefined) {
+    courier.active = !!req.body.active;
+    if (!courier.active) courier.online = false;
+  }
+  await save();
+  res.json(publicCourier(courier, true));
+});
+app.post('/api/admin/couriers/:id/payout', needAdmin, async (req, res) => {
+  const courier = (state.couriers || []).find((c) => c.id === req.params.id);
+  if (!courier) return res.status(404).json({ error: 'entregador não encontrado' });
+  let total = 0, count = 0;
+  for (const o of state.orders) {
+    if (o.delivery && o.delivery.courierId === courier.id
+      && o.delivery.status === 'entregue' && o.delivery.payoutStatus !== 'pago') {
+      o.delivery.payoutStatus = 'pago';
+      o.delivery.paidAt = new Date().toISOString();
+      total += o.courierAmount || 0; count++;
+    }
+  }
+  await save();
+  res.json({ ok: true, paid: money(total), deliveries: count,
+    courier: publicCourier(courier, true) });
 });
 app.post('/api/admin/password', needAdmin, async (req, res) => {
   const { current, next } = req.body || {};
@@ -961,6 +1465,7 @@ app.post('/api/admin/password', needAdmin, async (req, res) => {
 // páginas
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 app.get('/loja', (req, res) => res.sendFile(path.join(__dirname, 'public', 'loja.html')));
+app.get('/entregador', (req, res) => res.sendFile(path.join(__dirname, 'public', 'entregador.html')));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 app.initDb = initDb;
