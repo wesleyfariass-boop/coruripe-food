@@ -1898,7 +1898,7 @@ const mpMock = http.createServer((req, res) => {
       && homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('Lojas em destaque'),
       'anúncio abaixo das categorias, antes das lojas');
     const clienteCss = await pageText('/cliente.css');
-    assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
+    assert.doesNotMatch(clienteCss, /\.anuncios:empty/, 'carrossel sempre tem o slide Anuncie aqui');
     // sem barra de pesquisa fixa no topo: a lupinha de baixo abre a busca
     assert.match(homeHtml, /class="busca" id="buscaBox" hidden/, 'busca escondida no topo');
     assert.match(homeHtml, /onclick="abrirBusca\(\)"[^>]*><span class="ico">🔍<\/span>Buscar/,
@@ -1922,8 +1922,8 @@ const mpMock = http.createServer((req, res) => {
     const fotoTopo = await fetch(base + '/images/pontal-coruripe.jpg');
     assert.strictEqual(fotoTopo.status, 200, 'foto do Pontal servida');
     assert.match(fotoTopo.headers.get('content-type') || '', /image\/jpeg/, 'foto do Pontal é jpeg');
-    // convite pra contratar anúncio: sempre na home, abaixo do carrossel,
-    // com preço por hora/dia e botão por plano pro WhatsApp do Wesley
+    // convite pra contratar anúncio: último slide do carrossel (passa pro
+    // lado e aparece), com preço por hora/dia e botão por plano pro WhatsApp
     assert.match(homeHtml, /Anuncie aqui/, 'home chama pra anunciar');
     assert.match(homeHtml, /Quer anunciar sua loja\?/, 'convite curto pra contratar anúncio');
     assert.match(homeHtml, /1 hora <span id="precoAnuncioHora">R\$ 5<\/span> · 1 dia <span id="precoAnuncioDia">R\$ 30<\/span>/,
@@ -1939,9 +1939,18 @@ const mpMock = http.createServer((req, res) => {
     assert.match(adminJs, /ad_duration_value[\s\S]*?ad_duration_unit/, 'duração horas/dias no formulário');
     assert.match(adminJs, /VENCIDO/, 'ADM marca anúncio vencido');
     assert.ok(homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('banner-anuncie')
-      && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('Lojas em destaque'),
-      'convite abaixo do carrossel de anúncios, antes das lojas');
-    assert.match(clienteCss, /\.banner-anuncie\{/, 'visual do convite de anúncio');
+      && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('banner-loja'),
+      'Anuncie aqui dentro do carrossel, sem card separado abaixo');
+    assert.strictEqual((homeHtml.match(/banner-anuncie/g) || []).length, 1,
+      'só um Anuncie aqui na home');
+    assert.match(clientJs, /insertAdjacentHTML\('beforebegin', html\)/,
+      'anúncios ativos entram antes do slide Anuncie aqui');
+    assert.match(clientJs, /anuncie\.classList\.toggle\('multi', anuncios\.length > 0\)/,
+      'com anúncio ativo, Anuncie aqui vira slide que espreita do lado');
+    assert.match(clienteCss, /\.banner-anuncie\{[^}]*flex:0 0 100%;scroll-snap-align:start;height:150px/,
+      'Anuncie aqui é slide do carrossel, mesmo tamanho do anúncio');
+    assert.match(clienteCss, /\.anuncio\.multi,\.banner-anuncie\.multi\{flex-basis:86%\}/,
+      'slides mostram um pedaço do próximo');
     assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
     assert.match(clienteCss, /\.pay\{display:grid;grid-template-columns:1fr 1fr 1fr/, 'Pix/cartão/dinheiro lado a lado');
     assert.doesNotMatch(homeHtml, /⚡ Pix, cartão ou dinheiro<small>no app ou na entrega<\/small>/,
