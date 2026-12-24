@@ -1912,7 +1912,7 @@ const mpMock = http.createServer((req, res) => {
     // topo com foto da Praia do Pontal (farol) sob véu vermelho + crédito
     assert.match(clienteCss, /\.topo\{background:linear-gradient\(180deg,rgba\(244,0,47,\.80\)[\s\S]*?url\('\/images\/pontal-coruripe\.jpg'\)/,
       'topo com foto do Pontal sob véu vermelho');
-    assert.match(homeHtml, /Foto do topo: Praia do Pontal de Coruripe — Tissiana Sousa, CC BY-SA 2\.0, via Wikimedia Commons/,
+    assert.match(homeHtml, /Foto do topo: Praia do Pontal de Coruripe — enviada pelo Wesley/,
       'crédito da foto do topo na home');
     const fotoTopo = await fetch(base + '/images/pontal-coruripe.jpg');
     assert.strictEqual(fotoTopo.status, 200, 'foto do Pontal servida');
@@ -1965,6 +1965,23 @@ const mpMock = http.createServer((req, res) => {
       '/images/icone-coruripe-180.png', '/images/icone-coruripe-maskable.png'])
       await pageText(p); // 200 em todos os tamanhos do ícone
     assert.match(clientJs, /icone-coruripe-180\.png\?v=3/, 'aviso de instalar usa o ícone novo');
+
+    // SEO: aparecer no Google ao pesquisar "Coruripe Food"
+    assert.match(homeHtml, /<title>Coruripe Food — delivery em Coruripe e Pindorama<\/title>/, 'title da home pro Google');
+    assert.match(homeHtml, /<meta name="description" content="[^"]*Coruripe e Pindorama[^"]*">/, 'description da home');
+    assert.match(homeHtml, /<link rel="canonical" href="https:\/\/coruripe-food\.vercel\.app\/">/, 'canonical da home');
+    assert.match(homeHtml, /property="og:title" content="Coruripe Food/, 'Open Graph título');
+    assert.match(homeHtml, /property="og:image" content="https:\/\/coruripe-food\.vercel\.app\/images\/icone-coruripe\.png/, 'Open Graph com o ícone');
+    assert.match(homeHtml, /name="twitter:card" content="summary"/, 'Twitter card');
+    assert.match(homeHtml, /"@type":"WebSite"/, 'dados estruturados WebSite');
+    assert.match(homeHtml, /"@type":"Organization"/, 'dados estruturados Organization');
+    const robotsTxt = await pageText('/robots.txt');
+    assert.match(robotsTxt, /Allow: \//, 'robots libera a home');
+    assert.match(robotsTxt, /Disallow: \/admin/, 'robots esconde o ADM');
+    assert.match(robotsTxt, /Sitemap: https:\/\/coruripe-food\.vercel\.app\/sitemap\.xml/, 'robots aponta o sitemap');
+    const sitemapXml = await pageText('/sitemap.xml');
+    assert.match(sitemapXml, /<loc>https:\/\/coruripe-food\.vercel\.app\/<\/loc>/, 'sitemap com a home');
+    assert.match(sitemapXml, /<loc>https:\/\/coruripe-food\.vercel\.app\/cadastrar<\/loc>/, 'sitemap com o cadastro de loja');
 
     console.log('OK — todos os testes passaram (Pix/cartão/dinheiro com comissão acumulada descontando no próximo split, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
   } finally { server.close(); mpMock.close(); }
