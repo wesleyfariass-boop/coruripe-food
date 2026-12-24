@@ -120,7 +120,7 @@ após o deploy, sem mexer no SENSHI nem nos pedidos.
 
 ## Senhas iniciais (trocar no primeiro uso!)
 - ADM: variável `ADMIN_PASSWORD` (padrão de código `coruripe123`) → trocar em
-  ADM → aba 🔑 Senha.
+  ADM → ⚙️ Config.
 - SENSHI (painel da loja): `senshi123` → trocar no painel `/loja` dele.
 - Loja nova cadastrada no ADM: nasce com **senha temporária** (gerada, ou a
   definida na criação via API), visível só no ADM pra repassar. O dono
@@ -271,7 +271,7 @@ validar com um pedido pequeno real antes de divulgar.
   "⭐ Mais bem avaliada". Painel da loja vê a própria nota e avaliações
   recentes; ADM vê a nota de todas no card da loja.
 - **Comissão da entrega**: a taxa de entrega se divide entre o Wesley e o
-  entregador. Percentual do Wesley **configurável no ADM → aba % Taxa**
+  entregador. Percentual do Wesley **configurável no ADM → ⚙️ Config**
   (padrão **20%**; ex.: taxa de R$7 → R$1,40 pra ele e **R$5,60 pro
   entregador**). No split, a comissão total dele = comissão dos itens +
   comissão da entrega (`application_fee`). Vale pros próximos pedidos
