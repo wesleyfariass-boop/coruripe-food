@@ -112,17 +112,28 @@ const makeClaimPassword = () => {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'; // sem letras/números confusos
   return 'loja-' + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join('');
 };
+/* Fotos exatamente como no cardápio público que o Wesley mandou
+   (pedido.brendi.com.br/italianbox, conferidas em 2026-12-23). */
 const ITALIANBOX_ITEMS = [
   { name: 'Monte seu Macarrão Box 500ml', price: 34.90, category: 'Massas',
-    description: 'Espaguete ou penne, molho e recheios à escolha • Box 500ml • 4 queijos +R$ 15,00' },
-  { name: 'Penne Segredo da Nonna com Almôndegas Box 500ml', price: 39.90, category: 'Massas', description: 'Box 500ml' },
-  { name: 'Espaguete à Bolonhesa Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml' },
-  { name: 'Penne 4 Queijos com Filé-Mignon Box 500ml', price: 57.00, category: 'Massas', description: 'Box 500ml' },
-  { name: 'Penne à Parisiense Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml' },
-  { name: 'Coca-Cola 1L', price: 12.99, category: 'Bebidas', description: '' },
-  { name: 'Pepsi 1L', price: 11.99, category: 'Bebidas', description: '' },
-  { name: 'Guaraná Antarctica 1L', price: 11.99, category: 'Bebidas', description: '' },
-  { name: 'Coca-Cola Lata 350ml', price: 7.00, category: 'Bebidas', description: '' },
+    description: 'Espaguete ou penne, molho e recheios à escolha • Box 500ml • 4 queijos +R$ 15,00',
+    image: 'https://images.brendi.com.br/optimized/59aeae05e7a166e090a7287395dd9c47' },
+  { name: 'Penne Segredo da Nonna com Almôndegas Box 500ml', price: 39.90, category: 'Massas', description: 'Box 500ml',
+    image: 'https://images.brendi.com.br/optimized/6cf8f53fa738002e4964e223d7ab63d6' },
+  { name: 'Espaguete à Bolonhesa Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml',
+    image: 'https://images.brendi.com.br/optimized/6ab4a8098f137620957f510524cbe1f2' },
+  { name: 'Penne 4 Queijos com Filé-Mignon Box 500ml', price: 57.00, category: 'Massas', description: 'Box 500ml',
+    image: 'https://images.brendi.com.br/optimized/4d8ac6953c0b9ff9e43e696e2fe39316' },
+  { name: 'Penne à Parisiense Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml',
+    image: 'https://images.brendi.com.br/optimized/d5abf6a216e5e854e95a1285100ba27c' },
+  { name: 'Coca-Cola 1L', price: 12.99, category: 'Bebidas', description: '',
+    image: 'https://images.brendi.com.br/optimized/f9f47145f4b5b4d4bf42f68fabca8cf8' },
+  { name: 'Pepsi 1L', price: 11.99, category: 'Bebidas', description: '',
+    image: 'https://images.brendi.com.br/optimized/bd4f82231d3ac86e446815abcd6f5437' },
+  { name: 'Guaraná Antarctica 1L', price: 11.99, category: 'Bebidas', description: '',
+    image: 'https://images.brendi.com.br/optimized/5a62e507886c00b993881132e9841a1a' },
+  { name: 'Coca-Cola Lata 350ml', price: 7.00, category: 'Bebidas', description: '',
+    image: 'https://images.brendi.com.br/optimized/728d8716780ea223e4b1617221bf51f9' },
 ];
 function italianBoxStoreAndItems() {
   const claimPassword = makeClaimPassword();
@@ -141,22 +152,37 @@ function italianBoxStoreAndItems() {
   const items = ITALIANBOX_ITEMS.map((m, i) => ({
     id: 'italianbox_' + (i + 1), storeId: 'italianbox', name: m.name,
     description: m.description, price: money(m.price), category: m.category,
-    image: '', available: true, sort: i + 1 }));
+    image: m.image || '', available: true, sort: i + 1 }));
   return { store, items };
 }
 /* Migração única: coloca a ITALIANBOX aguardando dono no banco já no ar,
    sem duplicar se ela já existir e sem ressuscitar se for apagada depois
-   (a flag italianBoxVersion fica). Não mexe em SENSHI, pedidos nem lojas. */
+   (a flag italianBoxVersion fica). Não mexe em SENSHI, pedidos nem lojas.
+   v2 (2026-12-23): liga as fotos do cardápio público aos 9 itens já
+   cadastrados, só onde ainda não tem foto — foto que o dono já trocou
+   fica, item apagado não volta e loja apagada não ressuscita. */
 function migrateItalianBox(s) {
   s.settings = s.settings || {};
-  if ((s.settings.italianBoxVersion || 0) >= 1) return false;
-  s.settings.italianBoxVersion = 1;
-  const exists = (s.stores || []).some((x) => x.id === 'italianbox' || slugify(x.name) === 'italianbox');
-  if (!exists) {
+  const version = s.settings.italianBoxVersion || 0;
+  if (version >= 2) return false;
+  const findStore = () => (s.stores || []).find((x) => x.id === 'italianbox' || slugify(x.name) === 'italianbox');
+  if (version < 1 && !findStore()) {
     const { store, items } = italianBoxStoreAndItems();
     s.stores = [...(s.stores || []), store];
     s.items = [...(s.items || []), ...items];
   }
+  const store = findStore();
+  if (store) {
+    const used = new Set();
+    ITALIANBOX_ITEMS.forEach((m, i) => {
+      const item = (s.items || []).find((x) => x.storeId === store.id && !used.has(x.id)
+        && (x.id === 'italianbox_' + (i + 1) || x.name === m.name));
+      if (!item) return; // item apagado pelo dono não volta
+      used.add(item.id);
+      if (!String(item.image || '').trim()) item.image = m.image;
+    });
+  }
+  s.settings.italianBoxVersion = 2;
   return true;
 }
 
@@ -176,7 +202,7 @@ function seedState() {
      vitrine antigas continuam fora. */
   const italian = italianBoxStoreAndItems();
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 1,
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2,
       deliveryCommissionPct: 20 }, // % da taxa de entrega pro Wesley (resto é do entregador)
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
