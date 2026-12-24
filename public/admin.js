@@ -24,6 +24,7 @@ async function viewLojas(){
       <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
+      ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
       WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
       Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}</p>
@@ -49,7 +50,7 @@ async function viewLojas(){
       <div style="flex:1"><label>Abre às</label><input id="n_open" type="time"></div>
       <div style="flex:1"><label>Fecha às</label><input id="n_close" type="time"></div>
     </div>
-    <label>Senha do painel da loja</label><input id="n_pw" value="loja123">
+    <label>Senha do painel da loja (vazio + EM BREVE = gera temporária pro dono trocar)</label><input id="n_pw" placeholder="Deixa vazio pra gerar temporária">
     <label class="switch"><input type="checkbox" id="n_pending" checked> Nascer EM BREVE (sem pedidos até você ativar)</label>
     <button class="btn" onclick="createStore()">Cadastrar e montar o cardápio →</button></div>`:''}
     ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(card).join(''):''}
@@ -58,7 +59,7 @@ async function viewLojas(){
 async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
     ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
-    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||'loja123',
+    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||undefined,
     opensAt:$('n_open').value||null,closesAt:$('n_close').value||null,
     pendingOwner:$('n_pending').checked};
   if(!b.name)return toast('Bota o nome da loja.');
@@ -103,9 +104,11 @@ async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'P
 async function activateStore(id){
   const s=stores.find(x=>x.id===id);
   const semMp=s&&!(s.paymentEnabled??s.mpConnected);
+  if(s&&s.mustChangePassword)return toast('O dono ainda não entrou com a senha temporária e trocou a senha.');
+  if(s&&!s.whatsapp)return toast('Falta o WhatsApp do dono — ele completa no painel da loja.');
   if(!confirm('Aprovar essa loja? Confere cardápio, preços e comissão de 10%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
-  await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
-  toast('Loja ativada!');viewLojas();}
+  try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
+    toast('Loja ativada!');viewLojas();}catch(e){toast(e.message);}}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
   await api('/api/admin/stores/'+id,{method:'DELETE'});viewLojas();}
 async function viewItems(storeId){

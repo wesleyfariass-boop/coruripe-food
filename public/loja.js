@@ -104,17 +104,45 @@ async function login(){
     token=d.token;myStore=d.store;localStorage.setItem('cf_store_token',token);localStorage.setItem('cf_store',JSON.stringify(myStore));show();
   }catch(e){toast(e.message);}
 }
+function renderClaim(){
+  $('claimbox').innerHTML=myStore.mustChangePassword
+    ? '<div class="card alert-off"><h3>🔑 Primeiro acesso: troca sua senha</h3><p class="muted">Você entrou com a <b>senha temporária</b>. Troca ela aqui embaixo em <b>🔑 Trocar senha do painel</b> (senha atual = a temporária), completa <b>🏪 Dados da loja</b> com seu nome e WhatsApp, confere o cardápio e o horário, e conecta seu Mercado Pago. Só depois o dono do app aprova e os pedidos liberam.</p></div>'
+    : '';
+  $('p_owner').value=myStore.ownerName||'';
+  $('p_whats').value=myStore.whatsapp||'';
+  $('p_addr').value=myStore.address||'';
+  $('p_desc').value=myStore.description||'';
+}
+async function saveProfile(){
+  const b={ownerName:$('p_owner').value.trim(),whatsapp:$('p_whats').value,
+    address:$('p_addr').value.trim(),description:$('p_desc').value.trim()};
+  if(b.ownerName.length<2)return toast('Bota seu nome (dono da loja).');
+  try{myStore=await api('/api/panel/store',{method:'PATCH',body:JSON.stringify(b)});
+    localStorage.setItem('cf_store',JSON.stringify(myStore));renderClaim();
+    toast('Dados salvos! ✅');}catch(e){toast(e.message);}}
+async function changeStorePassword(){
+  const current=$('pw_cur').value,next=$('pw_new').value;
+  if(next.length<6)return toast('Nova senha com pelo menos 6 caracteres.');
+  if(next!==$('pw_new2').value)return toast('A nova senha não confere — digita igual nas duas.');
+  try{const d=await api('/api/panel/store/password',{method:'POST',
+      body:JSON.stringify({current,next})});
+    myStore=d.store;localStorage.setItem('cf_store',JSON.stringify(myStore));
+    $('pw_cur').value=$('pw_new').value=$('pw_new2').value='';
+    renderClaim();loadMp();toast('Senha trocada! ✅ Agora completa os dados e conecta o Mercado Pago.');
+  }catch(e){toast(e.message);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
-  try{const all=await (await fetch('/api/stores')).json();
-    const mine=all.find(s=>s.id===myStore.id);
-    if(mine){myStore=mine;localStorage.setItem('cf_store',JSON.stringify(myStore));}}catch(e){}
+  try{myStore=await api('/api/panel/store');
+    localStorage.setItem('cf_store',JSON.stringify(myStore));}catch(e){
+    try{const all=await (await fetch('/api/stores')).json();
+      const mine=all.find(s=>s.id===myStore.id);
+      if(mine){myStore=mine;localStorage.setItem('cf_store',JSON.stringify(myStore));}}catch(e2){}}
   $('storename').textContent=myStore.name;
-  renderAlertBox();
+  renderAlertBox();renderClaim();
   // áudio só destrava com toque: primeiro toque na tela retoma o sino
   document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});
   renderHours();
   $('pendingbox').innerHTML=myStore.pendingOwner
-    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>. Monta o cardápio aqui embaixo e <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (pagamento só Pix/cartão no app). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam e a gente te chama no WhatsApp.</p></div>'
+    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera o pagamento (só Pix/cartão no app, comissão já separada). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
   loadOrders();loadMp();loadItems();
   setInterval(loadOrders,10000);

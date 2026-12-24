@@ -16,7 +16,19 @@
   <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label>
   <p class="muted">Esse botão manda mais que o horário: fechou na mão, fica fechada até você abrir de novo. Abriu na mão fora do horário, recebe pedido do mesmo jeito.</p></div>
   <div id="alertbox"></div>
+  <div id="claimbox"></div>
   <div id="pendingbox"></div>
+  <div class="card"><h3>🏪 Dados da loja</h3>
+    <label>Seu nome (dono da loja)</label><input id="p_owner" placeholder="Seu nome">
+    <label>WhatsApp da loja (com DDD)</label><input id="p_whats" inputmode="tel" placeholder="82 99999-9999">
+    <label>Endereço</label><input id="p_addr" placeholder="Rua, número, bairro">
+    <label>Descrição</label><input id="p_desc" placeholder="O que sua loja vende">
+    <button class="btn" onclick="saveProfile()">Salvar dados</button></div>
+  <div class="card"><h3>🔑 Trocar senha do painel</h3>
+    <label>Senha atual</label><input id="pw_cur" type="password">
+    <label>Nova senha (mínimo 6)</label><input id="pw_new" type="password">
+    <label>Repete a nova senha</label><input id="pw_new2" type="password">
+    <button class="btn" onclick="changeStorePassword()">Trocar senha</button></div>
   <div class="card"><h3>🕐 Horário de funcionamento</h3>
     <p class="muted" id="hours_status"></p>
     <div style="display:flex;gap:10px">

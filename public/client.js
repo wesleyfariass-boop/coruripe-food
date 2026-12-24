@@ -16,7 +16,7 @@ let cardBrick = null, mpSdkPromise = null;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
 async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
 
-const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱' };
+const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱', Massas: '🍝', Italiana: '🍝' };
 const CAT_FOTO = { Japonesa: '/images/senshi/combo02.jpg', Sushi: '/images/senshi/combo02.jpg' };
 async function load() {
   [stores, bairros] = await Promise.all([api('/api/stores'), api('/api/bairros')]);
@@ -49,7 +49,7 @@ function renderStores() {
         <p>${esc(s.description || s.category)}</p>
         <div class="loja-meta">
           ${s.rating ? `<span class="nota">★ ${s.rating}</span>` : ''}
-          <span class="tempo">🛵 ${esc(s.deliveryTime)}</span>
+          ${s.deliveryTime ? `<span class="tempo">🛵 ${esc(s.deliveryTime)}</span>` : ''}
           ${horarioTexto(s) ? `<span class="tempo">${esc(horarioTexto(s))}</span>` : ''}
           <span class="taxa">${s.pendingOwner || !paymentEnabled(s) ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
         </div>
