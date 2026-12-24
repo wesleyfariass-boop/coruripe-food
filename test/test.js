@@ -111,6 +111,18 @@ const mpMock = http.createServer((req, res) => {
       migratedItalian.opensAt, migratedItalian.closesAt, migratedItalian.open],
       ['', '', 10, '11:00', '22:00', false], 'sem WhatsApp/Pix inventados, 10%, 11–22, fechada');
     assert.strictEqual(preItalian.items.filter((i) => i.storeId === 'italianbox').length, 9);
+    assert.deepStrictEqual(preItalian.items.filter((i) => i.storeId === 'italianbox')
+      .sort((a, b) => a.sort - b.sort).map((i) => i.image),
+      ['https://images.brendi.com.br/optimized/59aeae05e7a166e090a7287395dd9c47',
+        'https://images.brendi.com.br/optimized/6cf8f53fa738002e4964e223d7ab63d6',
+        'https://images.brendi.com.br/optimized/6ab4a8098f137620957f510524cbe1f2',
+        'https://images.brendi.com.br/optimized/4d8ac6953c0b9ff9e43e696e2fe39316',
+        'https://images.brendi.com.br/optimized/d5abf6a216e5e854e95a1285100ba27c',
+        'https://images.brendi.com.br/optimized/f9f47145f4b5b4d4bf42f68fabca8cf8',
+        'https://images.brendi.com.br/optimized/bd4f82231d3ac86e446815abcd6f5437',
+        'https://images.brendi.com.br/optimized/5a62e507886c00b993881132e9841a1a',
+        'https://images.brendi.com.br/optimized/728d8716780ea223e4b1617221bf51f9'],
+      'fotos do cardápio público ligadas aos 9 itens');
     assert.strictEqual(app.migrateItalianBox(preItalian), false, 'migração roda uma vez só');
     assert.strictEqual(preItalian.stores.filter((x) => x.id === 'italianbox').length, 1, 'não duplica');
     preItalian.stores = preItalian.stores.filter((x) => x.id !== 'italianbox');
@@ -120,6 +132,28 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(app.migrateItalianBox(jaTemItalian), true);
     assert.strictEqual(jaTemItalian.stores.length, 1, 'já existente não duplica nem sobrescreve');
     assert.strictEqual(jaTemItalian.stores[0].pendingOwner, false);
+    // migração v2 (fotos): banco no ar na v1 ganha as fotos só onde falta;
+    // foto que o dono já trocou fica, item apagado não volta
+    const bancoV1 = { settings: { italianBoxVersion: 1 }, orders: [],
+      stores: [{ id: 'italianbox', name: 'ITALIANBOX', pendingOwner: true }],
+      items: [
+        { id: 'italianbox_1', storeId: 'italianbox', name: 'Monte seu Macarrão Box 500ml', image: '' },
+        { id: 'italianbox_2', storeId: 'italianbox', name: 'Penne Segredo da Nonna com Almôndegas Box 500ml', image: 'https://exemplo.com/foto-do-dono.jpg' },
+        { id: 'item-recriado', storeId: 'italianbox', name: 'Coca-Cola 1L', image: '' },
+        { id: 'y', storeId: 'senshi', name: 'Combo 01', image: '' }] };
+    assert.strictEqual(app.migrateItalianBox(bancoV1), true);
+    assert.strictEqual(bancoV1.settings.italianBoxVersion, 2);
+    assert.strictEqual(bancoV1.items[0].image, 'https://images.brendi.com.br/optimized/59aeae05e7a166e090a7287395dd9c47', 'sem foto: entra a do cardápio');
+    assert.strictEqual(bancoV1.items[1].image, 'https://exemplo.com/foto-do-dono.jpg', 'foto do dono não sobrescreve');
+    assert.strictEqual(bancoV1.items[2].image, 'https://images.brendi.com.br/optimized/f9f47145f4b5b4d4bf42f68fabca8cf8', 'casa pelo nome também');
+    assert.strictEqual(bancoV1.items[3].image, '', 'item de outra loja intocado');
+    assert.strictEqual(bancoV1.items.length, 4, 'item apagado não volta');
+    assert.strictEqual(app.migrateItalianBox(bancoV1), false, 'v2 roda uma vez só');
+    // loja apagada na v1: v2 não ressuscita
+    const apagadaV1 = { settings: { italianBoxVersion: 1 }, orders: [], stores: [], items: [] };
+    assert.strictEqual(app.migrateItalianBox(apagadaV1), true);
+    assert.strictEqual(apagadaV1.stores.length, 0, 'apagada não ressuscita na v2');
+    assert.strictEqual(app.migrateItalianBox(apagadaV1), false);
 
     // ---------- horário de funcionamento (unidade, fuso America/Maceio = UTC-3) ----------
     const lojaHorario = { opensAt: '11:00', closesAt: '22:00', open: false, manualOverride: null };
@@ -164,7 +198,16 @@ const mpMock = http.createServer((req, res) => {
     assert.match(italianPub.description, /Lagoa do Pau/);
     r = await call('/api/stores/italianbox/menu');
     assert.strictEqual(r.body.items.length, 9, 'cardápio ITALIANBOX 9 itens');
-    assert.ok(r.body.items.every((i) => !i.image), 'sem foto copiada do site deles');
+    assert.deepStrictEqual(Object.fromEntries(r.body.items.map((i) => [i.name, i.image])), {
+      'Monte seu Macarrão Box 500ml': 'https://images.brendi.com.br/optimized/59aeae05e7a166e090a7287395dd9c47',
+      'Penne Segredo da Nonna com Almôndegas Box 500ml': 'https://images.brendi.com.br/optimized/6cf8f53fa738002e4964e223d7ab63d6',
+      'Espaguete à Bolonhesa Box 500ml': 'https://images.brendi.com.br/optimized/6ab4a8098f137620957f510524cbe1f2',
+      'Penne 4 Queijos com Filé-Mignon Box 500ml': 'https://images.brendi.com.br/optimized/4d8ac6953c0b9ff9e43e696e2fe39316',
+      'Penne à Parisiense Box 500ml': 'https://images.brendi.com.br/optimized/d5abf6a216e5e854e95a1285100ba27c',
+      'Coca-Cola 1L': 'https://images.brendi.com.br/optimized/f9f47145f4b5b4d4bf42f68fabca8cf8',
+      'Pepsi 1L': 'https://images.brendi.com.br/optimized/bd4f82231d3ac86e446815abcd6f5437',
+      'Guaraná Antarctica 1L': 'https://images.brendi.com.br/optimized/5a62e507886c00b993881132e9841a1a',
+      'Coca-Cola Lata 350ml': 'https://images.brendi.com.br/optimized/728d8716780ea223e4b1617221bf51f9' }, 'foto de cada prato exatamente como no link');
     const italianPrices = Object.fromEntries(r.body.items.map((i) => [i.name, i.price]));
     assert.deepStrictEqual(italianPrices, {
       'Monte seu Macarrão Box 500ml': 34.90,
