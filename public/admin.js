@@ -17,66 +17,70 @@ function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.cla
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toast(e.message));}
 
 let showCreate=false;
+const adminEditable=s=>adminEditable(s)??(s.id==='senshi'||!!s.mustChangePassword);
 async function viewLojas(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
-  const card=s=>`<div class="card">
+  const card=(s,sec='')=>`<div class="card">
       <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
-      WhatsApp: ${esc(s.whatsapp||'—')} • Pix: ${esc(s.pixKey||'—')}<br>
-      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}</p>
+      WhatsApp: ${esc(s.whatsapp||'—')}<br>
+      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}<br>
+      ${s.id==='senshi'?'🏠 Sua loja: você edita tudo.':adminEditable(s)?'🛠️ Ainda não reivindicada: você monta o cardápio; quando o dono trocar a senha, só ele edita.':'🔒 Cardápio, dados, horário e senha só o dono edita, no painel dele.'}</p>
+      ${s.id!=='senshi'?`<div class="row" style="align-items:center">
+        <label style="margin:0">Comissão %</label>
+        <input id="comm-${sec}${s.id}" inputmode="decimal" value="${s.commissionPct}" style="width:80px">
+        <button class="btn small ghost" onclick="saveCommission('${s.id}','${sec}')">Salvar comissão</button>
+      </div>`:''}
       <div class="row">
         ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">✅ Aprovar e ativar</button>`:''}
         ${s.whatsapp?`<a href="https://wa.me/${esc(s.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do dono</button></a>`:''}
-        <button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>
-        <button class="btn small ghost" onclick="viewItems('${s.id}')">Cardápio</button>
-        ${!s.pendingOwner?`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
+        ${adminEditable(s)?`<button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>`:''}
+        <button class="btn small ghost" onclick="viewItems('${s.id}')">${adminEditable(s)?'Cardápio':'Ver cardápio'}</button>
+        ${s.id==='senshi'&&!s.pendingOwner?`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
-      </div><div id="edit-${s.id}"></div></div>`;
+      </div><div id="edit-${sec}${s.id}"></div></div>`;
   $('view').innerHTML=`
     <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
     ${showCreate?`<div class="card"><h3>Cadastrar loja nova</h3>
     <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
     <label>Categoria</label><input id="n_cat" placeholder="Pizza, Lanches, Açaí...">
     <label>Nome do dono</label><input id="n_owner" placeholder="Quem é o dono">
-    <label>WhatsApp da loja (com DDD)</label><input id="n_whats" inputmode="tel" placeholder="82999999999">
-    <label>Chave Pix da loja</label><input id="n_pix">
+    <label>WhatsApp da loja (com DDD, se souber)</label><input id="n_whats" inputmode="tel" placeholder="82999999999">
     <label>Comissão % que a loja te paga</label><input id="n_comm" inputmode="decimal" value="10">
     <label>Horário de funcionamento (opcional)</label>
     <div style="display:flex;gap:10px">
       <div style="flex:1"><label>Abre às</label><input id="n_open" type="time"></div>
       <div style="flex:1"><label>Fecha às</label><input id="n_close" type="time"></div>
     </div>
-    <label>Senha do painel da loja (vazio + EM BREVE = gera temporária pro dono trocar)</label><input id="n_pw" placeholder="Deixa vazio pra gerar temporária">
-    <label class="switch"><input type="checkbox" id="n_pending" checked> Nascer EM BREVE (sem pedidos até você ativar)</label>
+    <p class="muted">Nasce EM BREVE, aguardando o dono: você monta o cardápio e repassa a senha temporária que aparece no card da loja. Quando ele entrar em /loja e trocar a senha, só ele edita a loja dele.</p>
     <button class="btn" onclick="createStore()">Cadastrar e montar o cardápio →</button></div>`:''}
-    ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(card).join(''):''}
+    ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(s=>card(s,'p-')).join(''):''}
     <h2>Lojas (${stores.length})</h2>` + stores.map(card).join('');
 }
 async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
-    ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,pixKey:$('n_pix').value.trim(),
-    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,password:$('n_pw').value||undefined,
+    ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,
+    commissionPct:parseFloat($('n_comm').value.replace(',','.'))||0,
     opensAt:$('n_open').value||null,closesAt:$('n_close').value||null,
-    pendingOwner:$('n_pending').checked};
+    pendingOwner:true};
   if(!b.name)return toast('Bota o nome da loja.');
   if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{const s=await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});
-    showCreate=false;toast('Loja cadastrada! Monta o cardápio dela.');
+    showCreate=false;toast('Loja cadastrada! Monta o cardápio dela e repassa a senha temporária do card.');
     stores=await api('/api/admin/stores');viewItems(s.id);}catch(e){toast(e.message);}
 }
 function editStore(id){
   const s=stores.find(x=>x.id===id);
-  $('edit-'+id).innerHTML=`<label>Nome</label><input id="e_name" value="${esc(s.name)}">
+  const box=$('edit-'+id)||$('edit-p-'+id);
+  box.innerHTML=`<label>Nome</label><input id="e_name" value="${esc(s.name)}">
     <label>Categoria</label><input id="e_cat" value="${esc(s.category)}">
     <label>Descrição</label><input id="e_desc" value="${esc(s.description||'')}">
     <label>WhatsApp (com DDD)</label><input id="e_whats" value="${esc(s.whatsapp||'')}">
-    <label>Chave Pix</label><input id="e_pix" value="${esc(s.pixKey||'')}">
-    <label>Comissão %</label><input id="e_comm" value="${s.commissionPct}">
     <label>Tempo de entrega</label><input id="e_time" value="${esc(s.deliveryTime||'')}">
     <label>Endereço</label><input id="e_addr" value="${esc(s.address||'')}">
     <label>Instagram</label><input id="e_inst" value="${esc(s.instagram||'')}">
@@ -85,28 +89,29 @@ function editStore(id){
       <div style="flex:1"><label>Abre às</label><input id="e_open" type="time" value="${esc(s.opensAt||'')}"></div>
       <div style="flex:1"><label>Fecha às</label><input id="e_close" type="time" value="${esc(s.closesAt||'')}"></div>
     </div>
-    <label>Nova senha da loja (deixa vazio pra manter)</label><input id="e_pw">
-    <label class="switch"><input type="checkbox" id="e_pending" ${s.pendingOwner?'checked':''}> Vitrine — aguardando o dono aceitar/conectar Mercado Pago (pedidos bloqueados)</label>
-    <label class="switch"><input type="checkbox" id="e_ex" ${s.isExample?'checked':''}> Loja de exemplo</label>
     <button class="btn" onclick="saveStore('${id}')">Salvar</button>`;
 }
 async function saveStore(id){
   const b={name:$('e_name').value,category:$('e_cat').value,description:$('e_desc').value,
-    whatsapp:$('e_whats').value,pixKey:$('e_pix').value,commissionPct:parseFloat($('e_comm').value.replace(',','.'))||0,
+    whatsapp:$('e_whats').value,
     deliveryTime:$('e_time').value,address:$('e_addr').value,instagram:$('e_inst').value,
-    opensAt:$('e_open').value||null,closesAt:$('e_close').value||null,
-    pendingOwner:$('e_pending').checked,isExample:$('e_ex').checked,password:$('e_pw').value||undefined};
+    opensAt:$('e_open').value||null,closesAt:$('e_close').value||null};
   if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toast(e.message);}
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
+async function saveCommission(id,sec=''){
+  const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
+  if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
+  try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({commissionPct})});
+    toast('Comissão salva! Vale pros próximos pedidos.');viewLojas();}catch(e){toast(e.message);}}
 async function activateStore(id){
   const s=stores.find(x=>x.id===id);
   const semMp=s&&!(s.paymentEnabled??s.mpConnected);
   if(s&&s.mustChangePassword)return toast('O dono ainda não entrou com a senha temporária e trocou a senha.');
   if(s&&!s.whatsapp)return toast('Falta o WhatsApp do dono — ele completa no painel da loja.');
-  if(!confirm('Aprovar essa loja? Confere cardápio, preços e comissão de 10%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
+  if(!confirm('Aprovar essa loja? Confere o cardápio e a comissão de '+(s?s.commissionPct:10)+'%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
     toast('Loja ativada!');viewLojas();}catch(e){toast(e.message);}}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
@@ -114,20 +119,22 @@ async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o card
 async function viewItems(storeId){
   const s=stores.find(x=>x.id===storeId);
   const items=await api('/api/admin/stores/'+storeId+'/items');
+  const editable=adminEditable(s);
   $('view').innerHTML=`<button class="back" onclick="viewLojas()">← Lojas</button>
     <h2>Cardápio — ${esc(s.name)}</h2>
-    <div class="card"><h3>➕ Item novo</h3>
+    ${editable?`<div class="card"><h3>➕ Item novo</h3>
     <label>Nome</label><input id="i_name"><label>Descrição</label><input id="i_desc">
     <label>Preço R$</label><input id="i_price" inputmode="decimal">
     <label>Categoria</label><input id="i_cat" placeholder="Pizzas, Lanches...">
     <label>Foto (link da imagem, opcional)</label><input id="i_img" placeholder="https://...">
-    <button class="btn" onclick="createItem('${storeId}')">Adicionar item</button></div>
+    <button class="btn" onclick="createItem('${storeId}')">Adicionar item</button></div>`
+    :'<p class="muted" style="margin:0 18px 12px">🔒 Só leitura: cardápio do dono, só ele edita no painel da loja.</p>'}
     ${items.map(i=>`<div class="card"><h3>${esc(i.name)} — ${brl(i.price)}</h3>
       <p class="muted">${esc(i.category)} • ${esc(i.description||'')} • ${i.available?'disponível':'esgotado'}</p>
-      <div class="row"><button class="btn small ghost" onclick="editItem('${storeId}','${i.id}')">Editar preço</button>
+      ${editable?`<div class="row"><button class="btn small ghost" onclick="editItem('${storeId}','${i.id}')">Editar preço</button>
       <button class="btn small ghost" onclick="toggleItem('${storeId}','${i.id}',${!i.available})">${i.available?'Marcar esgotado':'Voltar'}</button>
       <button class="btn small red" onclick="deleteItem('${storeId}','${i.id}')">Apagar</button></div>
-      <div id="item-${i.id}"></div></div>`).join('')||'<div class="empty">Cardápio vazio.</div>'}`;
+      <div id="item-${i.id}"></div>`:''}</div>`).join('')||'<div class="empty">Cardápio vazio.</div>'}`;
 }
 async function createItem(storeId){
   const b={name:$('i_name').value.trim(),description:$('i_desc').value.trim(),
