@@ -5,9 +5,10 @@ Dono: Wesley (Cumpadi). Ele cobra comissão % das lojas; o **SENSHI** fica no
 topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
 
 ## Telas
-- `/` — cliente: lojas, cardápio, carrinho, checkout **só Pix e cartão de
-  crédito no app** (sem dinheiro nem cartão na entrega — decisão do Wesley
-  em 2026-12-23, porque nesses a comissão não cai na hora), taxa por bairro
+- `/` — cliente: lojas, cardápio, carrinho, checkout **Pix, cartão de
+  crédito no app ou dinheiro na entrega (com troco)** — cartão na entrega
+  continua fora. No dinheiro, a comissão acumula e desconta no próximo
+  Pix/cartão (modelo do Wesley, 2026-12-23; ver "Dinheiro" abaixo), taxa por bairro
   (Pindorama R$3, Botafogo R$7, Santa Terezinha R$8, Bom Sucesso R$7). Loja
   sem Mercado Pago conectado aparece com "PAGAMENTO EM BREVE" e **não recebe
   pedido** até conectar. Pedido pago cai no painel da loja e o cliente pode
@@ -24,7 +25,9 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (líquido) — não vê itens nem valor do pedido.
 - `/admin` — ADM do dono do app, só o geral: cadastrar loja pra reivindicar,
   **aprovar/ativar**, **comissão % de cada loja**, pedidos de todas em
-  leitura, **comissão do mês**, **🎟️ Cupons**, **📣 Anúncios** (banner na home,
+  leitura, **💰 Comissão** (relatório só das comissões: 📅 Dia, 🗓️ Semana
+  seg–dom, 📆 Mês e 🎯 Ano — por loja e total, itens/entrega, já caiu,
+  acumulada do dinheiro e te deve), **🎟️ Cupons**, **📣 Anúncios** (banner na home,
   espaço pra vender pras lojas), **🛵 Entrega Coruripe Food** (online
   agora, corridas, ganhos, a receber), senha temporária pra repassar, apagar loja,
   trocar senha do ADM, **imprimir comanda**. Cardápio, dados, horário e
@@ -37,8 +40,8 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   servidor, inclusive nas rotas `/api/panel/*` com token de ADM.
 
 **Alerta de pedido novo + comanda** (2026-12-23): no painel `/loja`,
-pedido pago novo (Pix/cartão aprovado; aguardando pagamento só alerta
-quando aprovar) abre modal grande "🔔 Pedido novo!" com número, itens,
+pedido novo pago (Pix/cartão aprovado; aguardando pagamento só alerta
+quando aprovar) ou em dinheiro na entrega abre modal grande "🔔 Pedido novo!" com número, itens,
 total e pagamento, tocando sino repetido (gerado no navegador, sem
 arquivo) + vibração até aceitar ou silenciar — botões Aceitar, Ver
 pedido, Imprimir comanda e Silenciar; o título da aba também pisca a
@@ -74,7 +77,7 @@ o Wesley repassa pro dono, que termina o cadastro assim:
 5. Conecta o Mercado Pago dele no painel (rápido, uma vez).
 6. O Wesley aprova em ADM → **⏳ Aguardando aprovação** → **✅ Aprovar e
    ativar** (o ADM não ativa antes da troca de senha e do WhatsApp).
-Só então os pedidos liberam, só Pix/cartão no app com a comissão separada.
+Só então os pedidos liberam (Pix, cartão ou dinheiro, comissão separada ou acumulada).
 A ITALIANBOX entra no banco já no ar por migração única
 (`italianBoxVersion`), sem duplicar e sem ressuscitar se for apagada.
 A v2 da migração liga as fotos do cardápio público aos 9 itens já
@@ -84,8 +87,9 @@ cadastrados, só onde ainda não tem foto (foto trocada pelo dono fica).
 site do cliente e no painel `/loja`): qualquer dono cadastra a própria
 loja sozinho — nome, categoria, nome do dono, WhatsApp e senha do painel.
 Comissão padrão **10%**, informada na tela, junto com o aviso de que
-pagamento é só Pix/cartão no app e que **conectar o Mercado Pago no painel
-(rápido, uma vez) é o que libera os pedidos**. A loja nasce
+o cliente paga Pix, cartão ou dinheiro (no dinheiro a comissão acumula e
+desconta no próximo Pix/cartão) e que **conectar o Mercado Pago no painel
+(rápido, uma vez) é o que libera os pedidos — inclusive em dinheiro**. A loja nasce
 **PENDENTE/EM BREVE**, sem receber pedido, até o Wesley aprovar em
 ADM → Lojas → **⏳ Aguardando aprovação** → **✅ Aprovar e ativar** (lá
 aparece nome e WhatsApp do dono pra chamar antes) **e** o dono conectar o
@@ -116,7 +120,7 @@ após o deploy, sem mexer no SENSHI nem nos pedidos.
 
 ## Senhas iniciais (trocar no primeiro uso!)
 - ADM: variável `ADMIN_PASSWORD` (padrão de código `coruripe123`) → trocar em
-  ADM → Config.
+  ADM → aba 🔑 Senha.
 - SENSHI (painel da loja): `senshi123` → trocar no painel `/loja` dele.
 - Loja nova cadastrada no ADM: nasce com **senha temporária** (gerada, ou a
   definida na criação via API), visível só no ADM pra repassar. O dono
@@ -159,10 +163,30 @@ loja e a comissão do Coruripe Food (`application_fee`, % da loja sobre os
 itens, sem a taxa de entrega) cai na conta do dono na hora. **Loja sem
 conectar não recebe pedido** (aparece no app com "PAGAMENTO EM BREVE";
 servidor recusa com "essa loja ainda não liberou pagamento no app") e
-dinheiro/cartão na entrega foram removidos do checkout e recusados no
-servidor — comissão nunca depende de cobrar depois, porque dono enrola.
-Pedidos antigos nesses métodos continuam no painel/ADM/comissão ("Te deve")
-normalmente. No ADM, loja sem conexão ganha o selo "⚠️ SEM MERCADO PAGO —
+cartão na entrega continua fora do checkout e recusado no servidor.
+
+**Dinheiro na entrega — comissão acumulada (ideia do Wesley, 2026-12-23):**
+o checkout voltou a ter **Dinheiro (com troco)**. Na venda em dinheiro, a
+comissão do app (itens com desconto de cupom + % da entrega; no SENSHI, só
+a entrega) fica **acumulada** como saldo da loja; na **próxima venda
+Pix/cartão da mesma loja**, o `application_fee` desconta a comissão daquele
+pedido **mais o acumulado**, de uma vez, limitado ao total do pagamento
+(se o acumulado for maior, desconta o que der e o resto continua
+acumulado). O saldo é derivado dos pedidos: o Pix/cartão **reserva** o
+acumulado ao criar (outro pagamento pendente não desconta o mesmo valor),
+só **baixa quando aprova**; recusado/cancelado libera a reserva e
+estorno/chargeback devolve. Pedido em dinheiro recusado pela loja sai do
+acumulado e devolve o uso do cupom (no dinheiro, o uso conta na criação).
+Loja sem Mercado Pago conectado **não recebe nem em dinheiro** — é o split
+que desconta o acumulado, e o dono nunca paga depois na mão. O painel da
+loja mostra "comissão acumulada do dinheiro: R$ X, desconta na próxima
+venda Pix/cartão"; o ADM mostra o acumulado por loja e, no relatório
+💰 Comissão (dia/semana seg–dom/mês/ano, horário de Coruripe), **"Já
+caiu"** (inclui o acumulado descontado), **"Acumulada"** (dinheiro do
+período ainda a descontar) e "Te deve" (só Pix/cartão aguardando ou
+cartão na entrega antigo). Pedidos antigos em dinheiro entram no acumulado do
+mesmo jeito. Comanda/painel mostram selo **DINHEIRO NA ENTREGA** e troco
+(inclusive quanto voltar). No ADM, loja sem conexão ganha o selo "⚠️ SEM MERCADO PAGO —
 NÃO RECEBE PEDIDO"; no painel `/loja`, o card do Mercado Pago avisa que
 conectar é o que libera os pedidos (desconectar para de receber).
 
@@ -247,7 +271,7 @@ validar com um pedido pequeno real antes de divulgar.
   "⭐ Mais bem avaliada". Painel da loja vê a própria nota e avaliações
   recentes; ADM vê a nota de todas no card da loja.
 - **Comissão da entrega**: a taxa de entrega se divide entre o Wesley e o
-  entregador. Percentual do Wesley **configurável no ADM → Config**
+  entregador. Percentual do Wesley **configurável no ADM → aba % Taxa**
   (padrão **20%**; ex.: taxa de R$7 → R$1,40 pra ele e **R$5,60 pro
   entregador**). No split, a comissão total dele = comissão dos itens +
   comissão da entrega (`application_fee`). Vale pros próximos pedidos
@@ -266,12 +290,16 @@ validar com um pedido pequeno real antes de divulgar.
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
   pequena; se crescer muito, migrar pra tabelas separadas.
-- Pagamento **só Pix/cartão de crédito dentro do app**, e só pra loja
-  conectada ao Mercado Pago (cartão exige também `MP_PUBLIC_KEY`; sem ela,
-  cartão desativa e Pix segue). Sem conectar, a loja não recebe pedido.
-- Comissão calculada sobre os itens (sem taxa de entrega), pedidos não
-  recusados do mês; no Pix/cartão ela já cai separada na hora ("Já caiu").
-  "Te deve" só resta de pedido antigo em dinheiro/cartão na entrega ou ainda
-  aguardando pagamento. Pagamento recusado/estornado não entra na comissão.
+- Pagamento **Pix/cartão de crédito dentro do app ou dinheiro na entrega**,
+  e só pra loja conectada ao Mercado Pago (cartão exige também
+  `MP_PUBLIC_KEY`; sem ela, cartão desativa e Pix/dinheiro seguem). Sem
+  conectar, a loja não recebe pedido em método nenhum.
+- Comissão calculada sobre os itens com desconto de cupom + % da taxa de
+  entrega, pedidos não recusados do mês; no Pix/cartão ela cai separada na
+  hora ("Já caiu", incluindo o acumulado do dinheiro descontado nele), no
+  dinheiro fica "Acumulada a descontar" até o próximo Pix/cartão. "Te deve"
+  só resta de Pix/cartão ainda aguardando pagamento ou cartão na entrega
+  antigo. Pagamento recusado/estornado não entra na comissão (estorno
+  devolve o acumulado descontado).
 - Sem notificação push: a loja vê o pedido com a página do painel aberta
   (atualiza sozinha a cada 15s) + confirmação no WhatsApp dela.
