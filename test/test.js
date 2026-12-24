@@ -388,7 +388,7 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(pizz.commissionDue, 7.78); assert.strictEqual(pizz.sales, 77.80);
     assert.strictEqual(r.body.rows.find((x) => x.storeId === 'senshi').commissionDue, 0);
     assert.strictEqual(r.body.rows.find((x) => x.storeId === 'vitrine-teste').pendingOwner, false);
-    assert.strictEqual(r.body.totalDue, 7.78);
+    assert.strictEqual(r.body.totalDue, 8.38, '7,78 antiga + 0,60 comissão de entrega do SENSHI aguardando Pix');
     // SENSHI não pode ser apagado; loja teste pode
     r = await call('/api/admin/stores/senshi', { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 400);
@@ -616,7 +616,7 @@ const mpMock = http.createServer((req, res) => {
     assert.ok(create.idem, 'X-Idempotency-Key presente');
     assert.strictEqual(sent.payment_method_id, 'pix');
     assert.strictEqual(sent.transaction_amount, 53);
-    assert.strictEqual(sent.application_fee, 5, 'comissão separada certa');
+    assert.strictEqual(sent.application_fee, 5.6, 'comissão itens 5 + entrega 0,60 (20% de R$3)');
     assert.strictEqual(sent.external_reference, mpOrder);
     assert.strictEqual(sent.payer.email, 'cliente@exemplo.com');
     assert.match(sent.notification_url, /\/api\/mp\/webhook$/);
@@ -708,7 +708,7 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(cardCreate.auth, 'Bearer token-da-loja');
     assert.deepStrictEqual([cardSent.transaction_amount, cardSent.application_fee,
       cardSent.installments, cardSent.payment_method_id, cardSent.issuer_id, cardSent.token],
-      [53, 5, 1, 'visa', '310', 'token-aprovado'], 'split do cartão igual ao Pix, 1x');
+      [53, 5.6, 1, 'visa', '310', 'token-aprovado'], 'split do cartão igual ao Pix (itens+entrega), 1x');
     assert.strictEqual(cardSent.payer.identification.number, '12345678909');
     assert.match(cardSent.notification_url, /\/api\/mp\/webhook$/);
     // comissão do cartão já caiu junto com a do Pix (5 + 5)
@@ -755,7 +755,7 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.status, 400); assert.match(r.body.error, /ainda não está liberado/);
     assert.strictEqual(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length, cardPaymentsBefore);
     process.env.MP_PUBLIC_KEY = 'APP_USR-publica-teste';
-    // SENSHI conectado: cartão aprovado SEM application_fee (0%)
+    // SENSHI conectado: itens 0%, mas comissão da entrega (20% de R$3) sai no split
     r = await call('/api/panel/mp/connect', { headers: storeH });
     const senshiAuth = new URL(r.body.url);
     cb = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
@@ -765,7 +765,7 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.status, 201, JSON.stringify(r.body));
     assert.deepStrictEqual([r.body.order.total, r.body.order.commissionAmount, r.body.order.paymentStatus], [65, 0, 'pago']);
     const senshiCardSent = JSON.parse(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').pop().body);
-    assert.ok(!('application_fee' in senshiCardSent), 'SENSHI sem application_fee no cartão');
+    assert.strictEqual(senshiCardSent.application_fee, 0.6, 'SENSHI: só a comissão da entrega');
     assert.strictEqual(senshiCardSent.transaction_amount, 65);
 
     // ITALIANBOX liberada de verdade: dono conecta o MP dele, Wesley aprova
@@ -900,6 +900,340 @@ const mpMock = http.createServer((req, res) => {
     r = await call('/api/admin/stores/montando-teste', { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 200, 'apagar loja continua no ADM');
 
+
+    // ---------- cupons liberados no ADM ----------
+    r = await call('/api/admin/coupons', { method: 'POST', body: JSON.stringify({
+      code: 'SEMLOGIN', type: 'valor', value: 5 }) });
+    assert.strictEqual(r.status, 401, 'cupom só o ADM libera');
+    for (const bad of [{ code: 'x', type: 'valor', value: 5 },
+      { code: 'OK123', type: 'brinde', value: 5 },
+      { code: 'OK123', type: 'percent', value: 150 },
+      { code: 'OK123', type: 'valor', value: 0 },
+      { code: 'OK123', type: 'valor', value: 5, storeId: 'nao-existe' },
+      { code: 'OK123', type: 'valor', value: 5, expiresAt: 'ontem' }]) {
+      r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify(bad) });
+      assert.strictEqual(r.status, 400, 'cupom inválido recusado: ' + JSON.stringify(bad));
+    }
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'bemvindo5', type: 'valor', value: 5, minOrder: 50 }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.code, r.body.uses, r.body.active, r.body.storeId],
+      ['BEMVINDO5', 0, true, null], 'código normalizado, todas as lojas');
+    const bemvindoId = r.body.id;
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'BEMVINDO5', type: 'valor', value: 5 }) });
+    assert.strictEqual(r.status, 409, 'código repetido recusado');
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'SOITALIAN', type: 'valor', value: 5, minOrder: 0, storeId: 'italianbox' }) });
+    assert.strictEqual(r.status, 201); assert.strictEqual(r.body.storeName, 'ITALIANBOX');
+    const ontem = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10); // vencido em qualquer fuso
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'VENCEU', type: 'valor', value: 5, expiresAt: ontem }) });
+    assert.strictEqual(r.status, 201);
+    // preview no checkout: subtotal pelos itens reais
+    const validate = (storeId, code, itemId, qty = 1) => call('/api/coupons/validate',
+      { method: 'POST', body: JSON.stringify({ storeId, code, items: [{ id: itemId, qty }] }) });
+    r = await validate('loja-mp-teste', 'bemvindo5', mpItem);
+    assert.deepStrictEqual([r.status, r.body.code, r.body.discount, r.body.itemsTotal],
+      [200, 'BEMVINDO5', 5, 45], 'R$5 off acima de R$50');
+    r = await validate('italianbox', 'BEMVINDO5', italianItem);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /a partir de R\$ 50,00/, 'sem mínimo não vale');
+    r = await validate('loja-mp-teste', 'NAOEXISTE', mpItem);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /cupom inválido/);
+    r = await validate('loja-mp-teste', 'SOITALIAN', mpItem);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /não vale pra essa loja/);
+    r = await validate('italianbox', 'SOITALIAN', italianItem);
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.discount, 5);
+    r = await validate('loja-mp-teste', 'VENCEU', mpItem);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /já venceu/);
+    // pedido Pix com cupom: total 48 (45 + entrega 3), comissão 10% de 45
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'loja-mp-teste', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua C, 3',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com', couponCode: 'bemvindo5',
+      items: [{ id: mpItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.subtotal, r.body.order.discount, r.body.order.couponCode,
+      r.body.order.total, r.body.order.commissionAmount], [50, 5, 'BEMVINDO5', 48, 4.5],
+      'desconto nos itens, comissão sobre o valor com desconto');
+    const couponPixOrder = r.body.order.id;
+    const couponSent = JSON.parse(mpCalls.find((c) => c.method === 'POST' && c.url === '/v1/payments'
+      && JSON.parse(c.body).external_reference === couponPixOrder).body);
+    assert.deepStrictEqual([couponSent.transaction_amount, couponSent.application_fee], [48, 5.1],
+      'split ajustado pelo cupom');
+    r = await call('/api/admin/coupons', { headers: adminH });
+    assert.strictEqual(r.body.find((c) => c.code === 'BEMVINDO5').uses, 0,
+      'Pix pendente ainda não conta uso');
+    mpPixStatusById[r.body && app.stateForTest().orders.find((o) => o.id === couponPixOrder).mp.paymentId] = 'approved';
+    r = await call('/api/orders/' + couponPixOrder + '/payment');
+    assert.strictEqual(r.body.paymentStatus, 'pago');
+    r = await call('/api/admin/coupons', { headers: adminH });
+    assert.strictEqual(r.body.find((c) => c.code === 'BEMVINDO5').uses, 1, 'pagou: contou 1 uso');
+    // % com limite de usos: cartão aprovado conta na hora, depois acaba
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'DEZ10', type: 'percent', value: 10, minOrder: 0, maxUses: 1 }) });
+    assert.strictEqual(r.status, 201);
+    const cardCoupon = { ...cardBody('loja-mp-teste', mpItem, 'token-aprovado'), couponCode: 'DEZ10' };
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardCoupon) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.discount, r.body.order.total, r.body.order.commissionAmount,
+      r.body.order.paymentStatus], [5, 48, 4.5, 'pago'], '10% de R$50');
+    const ordersBeforeLimit = app.stateForTest().orders.length;
+    const paymentsBeforeLimit = mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length;
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cardCoupon) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /já acabou/);
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeLimit, 'limite: sem pedido');
+    assert.strictEqual(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').length,
+      paymentsBeforeLimit, 'limite: sem chamar o MP');
+    // cartão recusado com cupom não conta uso
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(
+      { ...cardBody('loja-mp-teste', mpItem, 'token-recusado'), couponCode: 'BEMVINDO5' }) });
+    assert.strictEqual(r.status, 402);
+    r = await call('/api/admin/coupons', { headers: adminH });
+    assert.strictEqual(r.body.find((c) => c.code === 'BEMVINDO5').uses, 1, 'recusado não conta uso');
+    assert.strictEqual(r.body.find((c) => c.code === 'DEZ10').uses, 1);
+    // desativar/ativar
+    r = await call('/api/admin/coupons/' + bemvindoId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ active: false }) });
+    assert.strictEqual(r.body.active, false);
+    r = await validate('loja-mp-teste', 'BEMVINDO5', mpItem);
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /desativado/);
+    r = await call('/api/admin/coupons/' + bemvindoId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ active: true }) });
+    assert.strictEqual(r.body.active, true);
+    // desconto limitado ao subtotal: SENSHI 0% segue 0, total nunca zero
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'TUDO', type: 'valor', value: 999, minOrder: 0, storeId: 'senshi' }) });
+    assert.strictEqual(r.status, 201);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com', couponCode: 'TUDO',
+      items: [{ id: combo.id, qty: 1 }] }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.discount, r.body.order.total, r.body.order.commissionAmount],
+      [62, 3, 0], 'desconto até o subtotal, paga só a entrega, SENSHI 0%');
+    const tudoSent = JSON.parse(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').pop().body);
+    assert.strictEqual(tudoSent.transaction_amount, 3);
+    assert.strictEqual(tudoSent.application_fee, 0.6, 'itens zerados pelo cupom, entrega segue dividida');
+    // comissão do mês pelo valor real (com desconto)
+    r = await call('/api/admin/commission', { headers: adminH });
+    const couponRow = r.body.rows.find((x) => x.storeId === 'loja-mp-teste');
+    assert.deepStrictEqual([couponRow.sales, couponRow.discounts, couponRow.commissionReceived, couponRow.commissionDue],
+      [190, 10, 19, 0], 'vendas e comissão já com desconto de cupom');
+    // apagar cupom
+    r = await call('/api/admin/coupons', { headers: adminH });
+    const venceuId = r.body.find((c) => c.code === 'VENCEU').id;
+    r = await call('/api/admin/coupons/' + venceuId, { method: 'DELETE', headers: adminH });
+    assert.strictEqual(r.status, 200);
+    r = await validate('loja-mp-teste', 'VENCEU', mpItem);
+    assert.strictEqual(r.status, 400);
+
+    // ---------- avaliação, pontuação e ranking ----------
+    r = await call('/api/stores');
+    const senshiPub = r.body.find((x) => x.id === 'senshi');
+    assert.deepStrictEqual([senshiPub.rating, senshiPub.ratingCount], [null, 0],
+      'SENSHI sem nota inventada (nada de 4.9 fixo)');
+    // só pedido entregue avalia, 1 a 5, uma vez por pedido
+    r = await call('/api/orders/' + couponPixOrder + '/rating', { method: 'POST',
+      body: JSON.stringify({ stars: 5 }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /depois que o pedido for entregue/);
+    r = await call('/api/orders/' + couponPixOrder + '/rating', { method: 'POST',
+      body: JSON.stringify({ stars: 6 }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /1 a 5/);
+    const deliverAndRate = async (storeId, itemId, headers, stars, comment) => {
+      let rr = await call('/api/orders', { method: 'POST',
+        body: JSON.stringify(cardBody(storeId, itemId, 'token-aprovado')) });
+      assert.strictEqual(rr.status, 201, JSON.stringify(rr.body));
+      const oid = rr.body.order.id;
+      rr = await call('/api/panel/orders/' + oid + '/status', { method: 'PATCH', headers,
+        body: JSON.stringify({ status: 'entregue' }) });
+      assert.strictEqual(rr.status, 200);
+      rr = await call('/api/orders/' + oid);
+      assert.deepStrictEqual([rr.body.status, rr.body.canRate, rr.body.rated], ['entregue', true, false]);
+      rr = await call('/api/orders/' + oid + '/rating', { method: 'POST',
+        body: JSON.stringify({ stars, comment }) });
+      assert.strictEqual(rr.status, 201, JSON.stringify(rr.body));
+      return oid;
+    };
+    // entrega o pedido do cupom e avalia 5
+    r = await call('/api/panel/orders/' + couponPixOrder + '/status', { method: 'PATCH', headers: mpStoreH,
+      body: JSON.stringify({ status: 'entregue' }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/orders/' + couponPixOrder + '/rating', { method: 'POST',
+      body: JSON.stringify({ stars: 5, comment: 'Chegou rapidinho' }) });
+    assert.strictEqual(r.status, 201);
+    assert.deepStrictEqual([r.body.storeRating, r.body.ratingCount], [5, 1]);
+    r = await call('/api/orders/' + couponPixOrder + '/rating', { method: 'POST',
+      body: JSON.stringify({ stars: 1 }) });
+    assert.strictEqual(r.status, 409, 'uma avaliação por pedido');
+    await deliverAndRate('loja-mp-teste', mpItem, mpStoreH, 4, '');
+    await deliverAndRate('loja-mp-teste', mpItem, mpStoreH, 5, 'Top');
+    await deliverAndRate('italianbox', italianItem, italianH, 5, 'Massa ótima');
+    // ranking: SENSHI destaque no topo; depois melhor nota (mín. 3);
+    // avaliada com poucas antes de sem avaliação
+    r = await call('/api/stores');
+    assert.strictEqual(r.body[0].id, 'senshi', 'SENSHI em destaque no topo');
+    const ids = r.body.map((x) => x.id);
+    assert.ok(ids.indexOf('loja-mp-teste') < ids.indexOf('italianbox'),
+      'loja com 3 avaliações (4,7) antes da de 1 avaliação (5,0): ' + ids.join(','));
+    assert.ok(ids.indexOf('italianbox') < ids.indexOf('vitrine-teste'),
+      'avaliada antes de sem avaliação: ' + ids.join(','));
+    const mpPubRated = r.body.find((x) => x.id === 'loja-mp-teste');
+    assert.deepStrictEqual([mpPubRated.rating, mpPubRated.ratingCount, mpPubRated.topRated],
+      [4.7, 3, true], 'média real + selo mais bem avaliada');
+    const italianPubRated = r.body.find((x) => x.id === 'italianbox');
+    assert.deepStrictEqual([italianPubRated.rating, italianPubRated.ratingCount, italianPubRated.topRated],
+      [5, 1, false], 'poucas avaliações: nota real, sem selo');
+    assert.strictEqual(r.body.find((x) => x.id === 'vitrine-teste').rating, null,
+      'sem avaliação, sem nota');
+    // painel da loja vê nota e recentes; ADM vê todas
+    r = await call('/api/panel/ratings', { headers: mpStoreH });
+    assert.deepStrictEqual([r.body.avg, r.body.count], [4.7, 3]);
+    assert.strictEqual(r.body.ratings[0].comment, 'Top', 'recente primeiro');
+    assert.ok(r.body.ratings.every((x) => x.storeId === 'loja-mp-teste'), 'dono só vê as dele');
+    r = await call('/api/panel/ratings', { headers: adminH });
+    assert.strictEqual(r.body.count, 4, 'ADM vê todas');
+    assert.ok(r.body.ratings.some((x) => x.storeName === 'ITALIANBOX'));
+
+
+    // ---------- comissão da entrega + app do entregador ----------
+    r = await call('/api/admin/settings', { headers: adminH });
+    assert.strictEqual(r.body.deliveryCommissionPct, 20, 'padrão 20% da entrega pro Wesley');
+    r = await call('/api/admin/settings', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ deliveryCommissionPct: 95 }) });
+    assert.strictEqual(r.status, 400, '% inválida recusada');
+    // exemplo: taxa Botafogo R$7 -> R$1,40 Wesley / R$5,60 entregador
+    const botafogoCard = { ...cardBody('loja-mp-teste', mpItem, 'token-aprovado'), bairro: 'Botafogo' };
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(botafogoCard) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.deliveryFee, r.body.order.deliveryCommissionPct,
+      r.body.order.deliveryCommissionAmount, r.body.order.courierAmount, r.body.order.total],
+      [7, 20, 1.4, 5.6, 57], 'taxa R$7: 1,40 Wesley + 5,60 entregador');
+    const deliveryOrder = r.body.order.id;
+    const deliverySent = JSON.parse(mpCalls.filter((c) => c.method === 'POST' && c.url === '/v1/payments').pop().body);
+    assert.strictEqual(deliverySent.application_fee, 6.4, 'split: itens 5 + entrega 1,40');
+    // cadastro/login do entregador
+    r = await call('/api/courier/signup', { method: 'POST', body: JSON.stringify({
+      name: 'Entregador Um', whatsapp: '82 98888-1111', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /chave Pix/);
+    r = await call('/api/courier/signup', { method: 'POST', body: JSON.stringify({
+      name: 'Entregador Um', whatsapp: '82 98888-1111', pixKey: 'ent1@pix.com', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const courier1H = { Authorization: 'Bearer ' + r.body.token };
+    const courier1Id = r.body.courier.id;
+    assert.deepStrictEqual([r.body.courier.online, r.body.courier.earnings.pending], [false, 0]);
+    r = await call('/api/courier/signup', { method: 'POST', body: JSON.stringify({
+      name: 'Outro', whatsapp: '82988881111', pixKey: 'x@pix.com', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 409, 'WhatsApp repetido recusado');
+    r = await call('/api/courier/signup', { method: 'POST', body: JSON.stringify({
+      name: 'Entregador Dois', whatsapp: '82 98888-2222', pixKey: 'ent2@pix.com', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 201);
+    const courier2H = { Authorization: 'Bearer ' + r.body.token };
+    const courier2Id = r.body.courier.id;
+    r = await call('/api/courier/login', { method: 'POST', body: JSON.stringify({
+      whatsapp: '82988881111', password: 'errada' }) });
+    assert.strictEqual(r.status, 401);
+    r = await call('/api/courier/login', { method: 'POST', body: JSON.stringify({
+      whatsapp: '82 98888-1111', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 200, 'login do entregador');
+    // chamar entregador: só pedido pago e aceito/preparando, só o dono
+    r = await call('/api/panel/orders/' + deliveryOrder + '/call-courier',
+      { method: 'POST', headers: mpStoreH, body: '{}' });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /aceita o pedido primeiro/);
+    r = await call('/api/panel/orders/' + deliveryOrder + '/status', { method: 'PATCH', headers: mpStoreH,
+      body: JSON.stringify({ status: 'preparando' }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/panel/orders/' + deliveryOrder + '/call-courier',
+      { method: 'POST', headers: adminH, body: '{}' });
+    assert.strictEqual(r.status, 403, 'ADM não chama entregador pela loja dos outros');
+    r = await call('/api/panel/orders/' + deliveryOrder + '/call-courier',
+      { method: 'POST', headers: mpStoreH, body: '{}' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.delivery.status, r.body.couriersOnline], ['ofertada', 0],
+      'oferta criada, ninguém online ainda');
+    r = await call('/api/panel/orders/' + deliveryOrder + '/call-courier',
+      { method: 'POST', headers: mpStoreH, body: '{}' });
+    assert.strictEqual(r.status, 409, 'não chama duas vezes');
+    // offline não vê oferta; online vê líquido, sem itens/valor do pedido
+    r = await call('/api/courier/offers', { headers: courier1H });
+    assert.deepStrictEqual([r.body.online, r.body.offers.length], [false, 0]);
+    for (const h of [courier1H, courier2H]) {
+      r = await call('/api/courier/online', { method: 'PATCH', headers: h, body: JSON.stringify({ online: true }) });
+      assert.strictEqual(r.body.courier.online, true);
+    }
+    r = await call('/api/courier/offers', { headers: courier1H });
+    assert.strictEqual(r.body.offers.length, 1);
+    const offer = r.body.offers[0];
+    assert.deepStrictEqual([offer.storeName, offer.bairro, offer.courierAmount],
+      ['Loja MP Teste', 'Botafogo', 5.6], 'oferta mostra quanto ELE recebe');
+    assert.ok(!('items' in offer) && !('total' in offer) && !('customerName' in offer),
+      'oferta sem itens, sem valor do pedido, sem cliente');
+    // quem aceitar primeiro fica
+    r = await call('/api/courier/offers/' + deliveryOrder + '/accept',
+      { method: 'POST', headers: courier1H, body: '{}' });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.delivery.status, 'aceita');
+    assert.strictEqual(r.body.delivery.customerName, 'Teste', 'depois de aceitar vê o cliente');
+    r = await call('/api/courier/offers/' + deliveryOrder + '/accept',
+      { method: 'POST', headers: courier2H, body: '{}' });
+    assert.strictEqual(r.status, 409); assert.match(r.body.error, /já pegou/);
+    r = await call('/api/courier/offers', { headers: courier2H });
+    assert.strictEqual(r.body.offers.length, 0, 'oferta some pros outros');
+    // etapas em ordem; pedido acompanha (saiu -> entregue, libera avaliação)
+    r = await call('/api/courier/delivery/' + deliveryOrder + '/step',
+      { method: 'POST', headers: courier1H, body: JSON.stringify({ step: 'chegou' }) });
+    assert.strictEqual(r.status, 400, 'etapa fora de ordem recusada');
+    r = await call('/api/courier/delivery/' + deliveryOrder + '/step',
+      { method: 'POST', headers: courier2H, body: JSON.stringify({ step: 'coletada' }) });
+    assert.strictEqual(r.status, 404, 'só o entregador da corrida mexe');
+    for (const step of ['coletada', 'chegou', 'entregue']) {
+      r = await call('/api/courier/delivery/' + deliveryOrder + '/step',
+        { method: 'POST', headers: courier1H, body: JSON.stringify({ step }) });
+      assert.strictEqual(r.status, 200, step);
+    }
+    assert.deepStrictEqual([r.body.earnings.deliveries, r.body.earnings.pending, r.body.earnings.total],
+      [1, 5.6, 5.6], 'ganho líquido registrado a receber');
+    r = await call('/api/orders/' + deliveryOrder);
+    assert.deepStrictEqual([r.body.status, r.body.canRate, r.body.courierName],
+      ['entregue', true, 'Entregador Um'], 'entregue pelo entregador libera avaliação');
+    // ADM: lista, online agora, ganhos; loja marca o repasse feito
+    r = await call('/api/admin/couriers', { headers: adminH });
+    assert.strictEqual(r.body.onlineNow, 2, 'dois online agora');
+    const admCourier1 = r.body.couriers.find((c) => c.id === courier1Id);
+    assert.deepStrictEqual([admCourier1.earnings.deliveries, admCourier1.earnings.pending], [1, 5.6]);
+    r = await call('/api/panel/orders/' + deliveryOrder + '/courier-payout',
+      { method: 'POST', headers: mpStoreH, body: '{}' });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.order.delivery.payoutStatus, 'pago');
+    r = await call('/api/courier/me', { headers: courier1H });
+    assert.deepStrictEqual([r.body.courier.earnings.pending, r.body.courier.earnings.received], [0, 5.6]);
+    assert.strictEqual(r.body.history[0].payoutStatus, 'pago');
+    // segunda corrida: repasse em lote pelo ADM
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(botafogoCard) });
+    const deliveryOrder2 = r.body.order.id;
+    await call('/api/panel/orders/' + deliveryOrder2 + '/status', { method: 'PATCH', headers: mpStoreH,
+      body: JSON.stringify({ status: 'aceito' }) });
+    await call('/api/panel/orders/' + deliveryOrder2 + '/call-courier',
+      { method: 'POST', headers: mpStoreH, body: '{}' });
+    await call('/api/courier/offers/' + deliveryOrder2 + '/accept',
+      { method: 'POST', headers: courier1H, body: '{}' });
+    for (const step of ['coletada', 'chegou', 'entregue'])
+      await call('/api/courier/delivery/' + deliveryOrder2 + '/step',
+        { method: 'POST', headers: courier1H, body: JSON.stringify({ step }) });
+    r = await call('/api/admin/couriers/' + courier1Id + '/payout',
+      { method: 'POST', headers: adminH, body: '{}' });
+    assert.deepStrictEqual([r.body.paid, r.body.deliveries, r.body.courier.earnings.pending],
+      [5.6, 1, 0], 'ADM marca repasse em lote');
+    // comissão do mês: entrega separada
+    r = await call('/api/admin/commission', { headers: adminH });
+    const delivRow = r.body.rows.find((x) => x.storeId === 'loja-mp-teste');
+    assert.ok(delivRow.deliveryCommissionReceived > 0, 'comissão de entrega separada no mês');
+    assert.strictEqual(r.body.deliveryCommissionPct, 20);
+    // desativar entregador bloqueia login
+    r = await call('/api/admin/couriers/' + courier2Id, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ active: false }) });
+    assert.deepStrictEqual([r.body.active, r.body.online], [false, false]);
+    r = await call('/api/courier/login', { method: 'POST', body: JSON.stringify({
+      whatsapp: '82988882222', password: 'entrega123' }) });
+    assert.strictEqual(r.status, 403, 'desativado não entra');
+
     // alerta sonoro + comanda imprimível (frontend do painel/ADM)
     const pageText = async (p) => { const res = await fetch(base + p);
       assert.strictEqual(res.status, 200, p); return res.text(); };
@@ -970,10 +1304,34 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(elementos.toast.textContent, 'senha incorreta', 'erro do servidor em português continua');
     assert.match(lojaJs, /Primeiro acesso: troca sua senha/);
     assert.match(lojaJs, /\/api\/panel\/store\/password/);
+    const clientJs = await pageText('/client.js');
+    assert.match(clientJs, /couponcode/, 'campo de cupom no checkout');
+    assert.match(clientJs, /applyCoupon/, 'aplicar cupom');
+    assert.match(clientJs, /Novo no app/, 'sem avaliação, sem nota inventada');
+    assert.match(clientJs, /Mais bem avaliada/, 'selo do ranking');
+    assert.match(clientJs, /openTracking/, 'acompanhar pedido');
+    assert.match(clientJs, /submitRating/, 'avaliar com estrelas');
+    assert.match(adminHtml, /Cupons/, 'aba Cupons no ADM');
+    assert.match(adminJs, /viewCupons/, 'tela de cupons no ADM');
+    assert.match(adminJs, /Liberar cupom/, 'liberar cupom no ADM');
+    assert.match(lojaHtml, /ratingsbox/, 'avaliações no painel da loja');
+    assert.match(lojaJs, /loadRatings/, 'nota e avaliações recentes no painel');
+    assert.match(comandaJs, /Cupom/, 'cupom na comanda');
+    const entregadorHtml = await pageText('/entregador');
+    assert.match(entregadorHtml, /App do entregador/);
+    assert.match(entregadorHtml, /Cadastro de entregador/);
+    const entregadorJs = await pageText('/entregador.js');
+    assert.match(entregadorJs, /Ativar alerta sonoro/, 'alerta de oferta no entregador');
+    assert.match(entregadorJs, /Aceitar corrida/);
+    assert.match(entregadorJs, /Retirar pedido na loja/);
+    assert.match(adminHtml, /Entregadores/, 'aba Entregadores no ADM');
+    assert.match(adminJs, /viewEntregadores/, 'lista de entregadores no ADM');
+    assert.match(adminJs, /Comissão da entrega/, '% da entrega configurável no ADM');
+    assert.match(lojaJs, /Chamar entregador/, 'loja chama entregador no painel');
     const css = await pageText('/styles.css');
     assert.match(css, /@media print/); assert.match(css, /80mm/);
     assert.match(css, /#comanda-print/);
 
-    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono).');
+    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
