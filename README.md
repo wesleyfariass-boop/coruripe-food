@@ -24,7 +24,8 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (líquido) — não vê itens nem valor do pedido.
 - `/admin` — ADM do dono do app, só o geral: cadastrar loja pra reivindicar,
   **aprovar/ativar**, **comissão % de cada loja**, pedidos de todas em
-  leitura, **comissão do mês**, **🎟️ Cupons**, **🛵 Entrega Coruripe Food** (online
+  leitura, **comissão do mês**, **🎟️ Cupons**, **📣 Anúncios** (banner na home,
+  espaço pra vender pras lojas), **🛵 Entrega Coruripe Food** (online
   agora, corridas, ganhos, a receber), senha temporária pra repassar, apagar loja,
   trocar senha do ADM, **imprimir comanda**. Cardápio, dados, horário e
   senha das lojas dos outros ele **não edita** (decisão do Wesley em
@@ -225,6 +226,15 @@ validar com um pedido pequeno real antes de divulgar.
   realmente paga pelos itens; o split Pix/cartão usa esse valor. Uso só
   conta em pedido **pago** (tentativa recusada não conta; estorno devolve).
   Comanda, painel e comissão do mês mostram cupom/desconto e o valor real.
+- **Anúncios** (ADM → 📣 Anúncios, 2026-12-23): o Wesley cria anúncio com
+  foto (link da imagem), título, texto curto e destino — uma **loja do
+  app** ou um **link** (WhatsApp/site; número solto vira `wa.me`) — com
+  ordem (menor primeiro) e ativo/inativo; lista, edita e apaga. Na home
+  aparece em **carrossel de arrastar** abaixo das categorias, com selo
+  "Anúncio"; tocar abre a loja ou o link. Sem anúncio ativo, nada
+  aparece (sem espaço vazio). Só anúncio dele — sem rede externa
+  (AdSense etc.). Trocar o anúncio vendido é editar foto/título/destino
+  no ADM.
 - **Avaliação e ranking**: depois do pedido **entregue**, o cliente avalia
   a loja de 1 a 5 estrelas (+ comentário opcional) na tela de acompanhar
   o pedido, sem conta, **uma avaliação por pedido** (servidor valida).
