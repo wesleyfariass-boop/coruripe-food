@@ -19,7 +19,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   stores=await api('/api/admin/stores');tab(currentTab);}
 const backBtn=()=>`<button class="back" onclick="tab('lojas')" aria-label="Voltar para Lojas">← Lojas</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -229,6 +229,55 @@ async function createCoupon(){
 async function toggleCoupon(id,active){try{await api('/api/admin/coupons/'+id,{method:'PATCH',body:JSON.stringify({active})});viewCupons();}catch(e){toastError(e);}}
 async function deleteCoupon(id,code){if(!confirm('Apagar o cupom '+code+'?'))return;
   try{await api('/api/admin/coupons/'+id,{method:'DELETE'});viewCupons();}catch(e){toastError(e);}}
+let ads=[], editingAd=null;
+async function viewAnuncios(){
+  const [list, allStores]=await Promise.all([api('/api/admin/ads'),api('/api/admin/stores')]);
+  ads=list; stores=allStores;
+  const e=editingAd?ads.find(a=>a.id===editingAd):null;
+  const destino=a=>a.storeId?'🏪 abre a loja '+esc(a.storeName):'🔗 '+esc(a.link);
+  $('view').innerHTML=`${backBtn()}<h2>📣 Anúncios</h2>
+    <p class="muted" style="margin:0 18px 12px">Banner na home do app, abaixo das categorias — espaço pra tu vender pras lojas. Toca no anúncio e abre a loja ou o link. Sem anúncio ativo, nada aparece na home.</p>
+    <div class="card"><h3>${e?'Editar anúncio':'Anúncio novo'}</h3>
+    <label>Título</label><input id="ad_title" placeholder="Ex.: Pizza em dobro hoje!" value="${e?esc(e.title):''}">
+    <label>Texto curto (opcional)</label><input id="ad_text" placeholder="Ex.: Só hoje, pede pelo app" value="${e?esc(e.text||''):''}">
+    <label>Foto (link da imagem)</label><input id="ad_image" placeholder="https://..." value="${e?esc(e.image||''):''}" oninput="previewAd()">
+    <div id="ad_preview">${e&&e.image?`<img src="${esc(e.image)}" alt="" style="width:100%;height:130px;object-fit:cover;border-radius:14px;margin-top:8px">`:''}</div>
+    <label>Destino: loja do app</label><select id="ad_store"><option value="">— nenhuma, usar o link abaixo —</option>
+      ${allStores.map(s=>`<option value="${s.id}"${e&&e.storeId===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    <label>Ou link de destino (WhatsApp ou site)</label><input id="ad_link" placeholder="wa.me/5582999999999 ou https://..." value="${e?esc(e.link||''):''}">
+    <div style="display:flex;gap:10px;align-items:end">
+      <div style="flex:1"><label>Ordem (menor primeiro)</label><input id="ad_sort" inputmode="numeric" placeholder="Automática" value="${e&&e.sort!==null&&e.sort!==undefined?e.sort:''}"></div>
+      <label style="flex:1;display:flex;gap:8px;align-items:center;margin:0 0 14px"><input id="ad_active" type="checkbox" style="width:auto;margin:0" ${!e||e.active?'checked':''}> Ativo na home</label>
+    </div>
+    <button class="btn" onclick="submitAd()">${e?'Salvar anúncio':'Publicar anúncio'}</button>
+    ${e?`<button class="btn ghost" onclick="editingAd=null;viewAnuncios()">Cancelar edição</button>`:''}</div>
+    ${ads.length?ads.map(a=>`<div class="card">
+      ${a.image?`<img src="${esc(a.image)}" alt="" style="width:100%;height:130px;object-fit:cover;border-radius:14px">`:''}
+      <h3>📣 ${esc(a.title)}${a.active?'':'<span class="badge">INATIVO</span>'}</h3>
+      <p class="muted">${a.text?esc(a.text)+'<br>':''}${destino(a)}<br>Ordem: <b>${a.sort??'—'}</b></p>
+      <div class="row">
+        <button class="btn small ghost" onclick="editAd('${a.id}')">Editar</button>
+        <button class="btn small ghost" onclick="toggleAd('${a.id}',${!a.active})">${a.active?'Desativar':'Ativar'}</button>
+        <button class="btn small red" onclick="deleteAd('${a.id}','${esc(a.title)}')">Apagar</button>
+      </div></div>`).join(''):'<div class="empty">Nenhum anúncio ainda. Cria o primeiro aí em cima.</div>'}`;
+}
+function previewAd(){const v=$('ad_image').value.trim();
+  $('ad_preview').innerHTML=v?`<img src="${esc(v)}" alt="" style="width:100%;height:130px;object-fit:cover;border-radius:14px;margin-top:8px">`:'';}
+function editAd(id){editingAd=id;viewAnuncios().then(()=>window.scrollTo(0,0));}
+async function submitAd(){
+  const b={title:$('ad_title').value.trim(),text:$('ad_text').value.trim(),
+    image:$('ad_image').value.trim(),storeId:$('ad_store').value||null,
+    link:$('ad_link').value.trim(),sort:$('ad_sort').value?parseInt($('ad_sort').value,10):null,
+    active:$('ad_active').checked};
+  if(!b.title)return toast('Bota o título do anúncio.');
+  if(!b.storeId&&!b.link)return toast('Escolhe a loja ou cola o link de destino.');
+  try{if(editingAd)await api('/api/admin/ads/'+editingAd,{method:'PATCH',body:JSON.stringify(b)});
+    else await api('/api/admin/ads',{method:'POST',body:JSON.stringify(b)});
+    editingAd=null;toast('Anúncio salvo! 📣');viewAnuncios();}catch(e){toastError(e);}
+}
+async function toggleAd(id,active){try{await api('/api/admin/ads/'+id,{method:'PATCH',body:JSON.stringify({active})});viewAnuncios();}catch(e){toastError(e);}}
+async function deleteAd(id,title){if(!confirm('Apagar o anúncio '+title+'?'))return;
+  try{await api('/api/admin/ads/'+id,{method:'DELETE'});if(editingAd===id)editingAd=null;viewAnuncios();}catch(e){toastError(e);}}
 async function viewEntregadores(){
   const d=await api('/api/admin/couriers');
   $('view').innerHTML=`${backBtn()}<h2>🛵 Entrega Coruripe Food</h2>

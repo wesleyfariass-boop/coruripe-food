@@ -23,8 +23,28 @@ async function api(path, opts) { const r = await fetch(path, opts); const d = aw
 
 const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱', Massas: '🍝', Italiana: '🍝' };
 const CAT_FOTO = { Japonesa: '/images/senshi/combo02.jpg', Sushi: '/images/senshi/combo02.jpg' };
+/* Anúncios do Wesley (espaço vendido pras lojas): banner abaixo das
+   categorias, carrossel de arrastar se tiver mais de um. Sem anúncio
+   ativo (ou backend antigo no intervalo do deploy), nada aparece. */
+let anuncios = [];
+function renderAnuncios() {
+  const box = $('anuncios');
+  if (!box) return;
+  if (!anuncios.length) { box.innerHTML = ''; return; }
+  box.innerHTML = anuncios.map((a) => {
+    const inner = `${a.image ? `<img src="${esc(a.image)}" alt="">` : ''}
+      <span class="anuncio-selo">Anúncio</span>
+      <span class="anuncio-txt"><b>${esc(a.title)}</b>${a.text ? `<small>${esc(a.text)}</small>` : ''}</span>`;
+    const cls = 'anuncio' + (anuncios.length > 1 ? ' multi' : '');
+    if (a.storeId) return `<button class="${cls}" onclick="openStore('${esc(a.storeId)}')">${inner}</button>`;
+    const externo = /^https?:\/\//i.test(a.link || '');
+    return `<a class="${cls}" href="${esc(a.link)}"${externo ? ' target="_blank" rel="noopener"' : ''}>${inner}</a>`;
+  }).join('');
+}
 async function load() {
-  [stores, bairros] = await Promise.all([api('/api/stores'), api('/api/bairros')]);
+  [stores, bairros, anuncios] = await Promise.all([api('/api/stores'), api('/api/bairros'),
+    api('/api/ads').catch(() => [])]);
+  renderAnuncios();
   const cats = ['Todos', ...new Set(stores.map((s) => s.category))];
   $('chips').innerHTML = cats.map((c) => `<button class="cat ${c === cat ? 'on' : ''}" onclick="setCat('${esc(c)}')">
     <span class="circulo">${CAT_FOTO[c] ? `<img src="${CAT_FOTO[c]}" alt="">` : esc(CAT_EMOJI[c] || '🍽️')}</span>${esc(c)}</button>`).join('');
