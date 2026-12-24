@@ -96,6 +96,31 @@ const mpMock = http.createServer((req, res) => {
       ['senshi', 'daruma', 'jo-burgerr', 'panificacao-doce-mel'], 'ativada/conectada/com Pix fica');
     assert.deepStrictEqual(activated.items.map((i) => i.id), ['a']);
 
+    // migração ITALIANBOX: entra uma vez aguardando dono, sem duplicar,
+    // sem ressuscitar depois de apagada e sem mexer no resto
+    const preItalian = { settings: { showcaseStoresVersion: 2 },
+      orders: [{ id: 'ped_antigo', storeId: 'senshi' }],
+      stores: [senshiSentinel], items: [{ id: 'y', storeId: 'senshi' }] };
+    assert.strictEqual(app.migrateItalianBox(preItalian), true);
+    assert.strictEqual(preItalian.stores[0], senshiSentinel, 'SENSHI intocado');
+    assert.deepStrictEqual(preItalian.orders, [{ id: 'ped_antigo', storeId: 'senshi' }]);
+    const migratedItalian = preItalian.stores.find((x) => x.id === 'italianbox');
+    assert.ok(migratedItalian && migratedItalian.pendingOwner && migratedItalian.mustChangePassword);
+    assert.ok(migratedItalian.claimPassword && migratedItalian.claimPassword.length >= 8);
+    assert.deepStrictEqual([migratedItalian.whatsapp, migratedItalian.pixKey, migratedItalian.commissionPct,
+      migratedItalian.opensAt, migratedItalian.closesAt, migratedItalian.open],
+      ['', '', 10, '11:00', '22:00', false], 'sem WhatsApp/Pix inventados, 10%, 11–22, fechada');
+    assert.strictEqual(preItalian.items.filter((i) => i.storeId === 'italianbox').length, 9);
+    assert.strictEqual(app.migrateItalianBox(preItalian), false, 'migração roda uma vez só');
+    assert.strictEqual(preItalian.stores.filter((x) => x.id === 'italianbox').length, 1, 'não duplica');
+    preItalian.stores = preItalian.stores.filter((x) => x.id !== 'italianbox');
+    assert.strictEqual(app.migrateItalianBox(preItalian), false, 'apagada não ressuscita');
+    const jaTemItalian = { settings: {}, orders: [], items: [],
+      stores: [{ id: 'italianbox', name: 'ITALIANBOX', pendingOwner: false }] };
+    assert.strictEqual(app.migrateItalianBox(jaTemItalian), true);
+    assert.strictEqual(jaTemItalian.stores.length, 1, 'já existente não duplica nem sobrescreve');
+    assert.strictEqual(jaTemItalian.stores[0].pendingOwner, false);
+
     // ---------- horário de funcionamento (unidade, fuso America/Maceio = UTC-3) ----------
     const lojaHorario = { opensAt: '11:00', closesAt: '22:00', open: false, manualOverride: null };
     assert.strictEqual(app.inOpeningHours(lojaHorario, new Date('2026-12-23T13:59:00Z')), false, '10:59 em Maceio: fechada');
@@ -126,8 +151,43 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.body[0].opensAt, null, 'SENSHI sem horário: comportamento não muda');
     assert.strictEqual(r.body[0].open, true, 'SENSHI aberta pelo botão manual, como sempre');
     assert.strictEqual(r.body.filter((s) => s.isExample).length, 0, 'sem lojas de exemplo');
-    assert.deepStrictEqual(r.body.map((s) => s.id), ['senshi'], 'só o SENSHI no app');
+    assert.deepStrictEqual(r.body.map((s) => s.id), ['senshi', 'italianbox'],
+      'SENSHI no topo + ITALIANBOX aguardando dono');
     assert.ok(!JSON.stringify(r.body).includes('passwordHash'), 'hash de senha não vaza');
+    assert.ok(!JSON.stringify(r.body).includes('claimPassword'), 'senha temporária não vaza no público');
+    // ITALIANBOX: EM BREVE, sem contato inventado, cardápio público fiel
+    const italianPub = r.body.find((s) => s.id === 'italianbox');
+    assert.deepStrictEqual([italianPub.pendingOwner, italianPub.open, italianPub.commissionPct,
+      italianPub.whatsapp, italianPub.pixKey, italianPub.mpConnected, italianPub.paymentEnabled,
+      italianPub.opensAt, italianPub.closesAt, italianPub.image, italianPub.mustChangePassword],
+      [true, false, 10, '', '', false, false, '11:00', '22:00', '', true]);
+    assert.match(italianPub.description, /Lagoa do Pau/);
+    r = await call('/api/stores/italianbox/menu');
+    assert.strictEqual(r.body.items.length, 9, 'cardápio ITALIANBOX 9 itens');
+    assert.ok(r.body.items.every((i) => !i.image), 'sem foto copiada do site deles');
+    const italianPrices = Object.fromEntries(r.body.items.map((i) => [i.name, i.price]));
+    assert.deepStrictEqual(italianPrices, {
+      'Monte seu Macarrão Box 500ml': 34.90,
+      'Penne Segredo da Nonna com Almôndegas Box 500ml': 39.90,
+      'Espaguete à Bolonhesa Box 500ml': 29.90,
+      'Penne 4 Queijos com Filé-Mignon Box 500ml': 57.00,
+      'Penne à Parisiense Box 500ml': 29.90,
+      'Coca-Cola 1L': 12.99, 'Pepsi 1L': 11.99,
+      'Guaraná Antarctica 1L': 11.99, 'Coca-Cola Lata 350ml': 7.00 });
+    assert.match(r.body.items[0].description, /4 queijos \+R\$ 15,00/);
+    const italianItem = r.body.items[0].id;
+    // aguardando dono: pedido bloqueado, sem criar pedido
+    const ordersBeforeItalian = app.stateForTest().orders.length;
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'italianbox', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: italianItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeItalian);
+    // dono não se cadastra de novo com o mesmo nome: tem que reivindicar
+    r = await call('/api/stores/signup', { method: 'POST', body: JSON.stringify({
+      name: 'ITALIANBOX', ownerName: 'Dono', whatsapp: '82999998888', password: 'dono1234' }) });
+    assert.strictEqual(r.status, 409, 'nome já existe: reivindica, não duplica');
     r = await call('/api/stores/senshi/menu');
     assert.strictEqual(r.body.items.length, 27, 'cardápio SENSHI 27 itens');
     const combo = r.body.items.find((i) => i.name === 'Combo 01');
@@ -187,6 +247,63 @@ const mpMock = http.createServer((req, res) => {
     // vitrine (pendingOwner) não recebe pedido antes de o dono aceitar/ativar
     r = await call('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: 'teste123' }) });
     const adminH = { Authorization: 'Bearer ' + r.body.token };
+
+    // ITALIANBOX: senha temporária só no ADM; Wesley não ativa antes de o
+    // dono reivindicar (trocar a senha e completar o WhatsApp)
+    r = await call('/api/admin/stores', { headers: adminH });
+    const italianAdmin = r.body.find((s) => s.id === 'italianbox');
+    assert.ok(italianAdmin.claimPassword, 'ADM vê a senha temporária pra repassar');
+    const italianTempPassword = italianAdmin.claimPassword;
+    r = await call('/api/admin/stores/italianbox', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ pendingOwner: false, open: true }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /senha temporária/);
+    // dono entra com a temporária; MP só depois de trocar a senha
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'italianbox', password: italianTempPassword }) });
+    assert.strictEqual(r.status, 200, 'dono entra com a senha temporária');
+    assert.strictEqual(r.body.store.mustChangePassword, true);
+    const italianH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/panel/store', { headers: italianH });
+    assert.deepStrictEqual([r.body.whatsapp, r.body.ownerName, r.body.mustChangePassword], ['', '', true]);
+    assert.ok(!('claimPassword' in r.body), 'temporária não volta pro painel');
+    r = await call('/api/panel/mp/connect', { headers: italianH });
+    assert.strictEqual(r.status, 403); assert.match(r.body.error, /troca a senha temporária/);
+    r = await call('/api/panel/store/password', { method: 'POST', headers: italianH,
+      body: JSON.stringify({ current: 'errada', next: 'italian123' }) });
+    assert.strictEqual(r.status, 401);
+    r = await call('/api/panel/store/password', { method: 'POST', headers: italianH,
+      body: JSON.stringify({ current: italianTempPassword, next: '123' }) });
+    assert.strictEqual(r.status, 400, 'senha nova curta recusada');
+    r = await call('/api/panel/store/password', { method: 'POST', headers: italianH,
+      body: JSON.stringify({ current: italianTempPassword, next: italianTempPassword }) });
+    assert.strictEqual(r.status, 400, 'nova igual à temporária recusada');
+    r = await call('/api/panel/store/password', { method: 'POST', headers: italianH,
+      body: JSON.stringify({ current: italianTempPassword, next: 'italian123' }) });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.store.mustChangePassword, false);
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'italianbox', password: italianTempPassword }) });
+    assert.strictEqual(r.status, 401, 'temporária morre depois da troca');
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'italianbox', password: 'italian123' }) });
+    assert.strictEqual(r.status, 200, 'senha nova do dono funciona');
+    r = await call('/api/admin/stores', { headers: adminH });
+    assert.strictEqual(r.body.find((s) => s.id === 'italianbox').claimPassword, '',
+      'temporária some do ADM depois da troca');
+    // completa os dados; WhatsApp inválido recusado, válido normalizado
+    r = await call('/api/panel/store', { method: 'PATCH', headers: italianH,
+      body: JSON.stringify({ ownerName: 'Dono Italian', whatsapp: '123' }) });
+    assert.strictEqual(r.status, 400);
+    r = await call('/api/panel/store', { method: 'PATCH', headers: italianH,
+      body: JSON.stringify({ ownerName: 'Dono Italian', whatsapp: '82 99999-8888',
+        address: 'Lagoa do Pau, Coruripe - AL' }) });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual([r.body.ownerName, r.body.whatsapp], ['Dono Italian', '5582999998888']);
+    // ainda pendente e sem MP: continua sem receber pedido
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'italianbox', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: italianItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
     r = await call('/api/admin/stores', { method: 'POST', headers: adminH, body: JSON.stringify({
       name: 'Vitrine Teste', category: 'Teste', whatsapp: '82966665555', commissionPct: 10,
       pendingOwner: true, password: 'vitrine123' }) });
@@ -634,12 +751,42 @@ const mpMock = http.createServer((req, res) => {
     assert.ok(!('application_fee' in senshiCardSent), 'SENSHI sem application_fee no cartão');
     assert.strictEqual(senshiCardSent.transaction_amount, 65);
 
+    // ITALIANBOX liberada de verdade: dono conecta o MP dele, Wesley aprova
+    // no ADM e aí o pedido entra no Pix com comissão de 10% separada
+    r = await call('/api/panel/mp/connect', { headers: italianH });
+    assert.strictEqual(r.status, 200, 'depois da troca de senha, MP libera conectar');
+    let cbItalian = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(new URL(r.body.url).searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cbItalian.headers.get('location'), /mp=ok/);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'italianbox', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: italianItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 400, 'conectada mas ainda pendente: sem pedido');
+    r = await call('/api/admin/stores/italianbox', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ pendingOwner: false, open: true }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.pendingOwner, r.body.paymentEnabled], [false, true]);
+    // abre na mão pra não depender do horário real do teste
+    r = await call('/api/panel/store/open', { method: 'PATCH', headers: italianH,
+      body: JSON.stringify({ open: true }) });
+    assert.strictEqual(r.body.open, true);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'italianbox', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: italianItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.subtotal, r.body.order.total, r.body.order.commissionAmount],
+      [34.90, 37.90, 3.49], 'Monte seu Macarrão + taxa 3, comissão 10%');
+
     // alerta sonoro + comanda imprimível (frontend do painel/ADM)
     const pageText = async (p) => { const res = await fetch(base + p);
       assert.strictEqual(res.status, 200, p); return res.text(); };
     const lojaHtml = await pageText('/loja');
     assert.match(lojaHtml, /Pedido novo!/); assert.match(lojaHtml, /\/comanda\.js/);
     assert.match(lojaHtml, /alertbox/);
+    assert.match(lojaHtml, /Dados da loja/); assert.match(lojaHtml, /Trocar senha do painel/);
+    assert.match(lojaHtml, /claimbox/);
     const lojaJs = await pageText('/loja.js');
     assert.match(lojaJs, /Ativar alerta sonoro/);
     assert.match(lojaJs, /AudioContext/); assert.match(lojaJs, /navigator\.vibrate/);
@@ -652,10 +799,13 @@ const mpMock = http.createServer((req, res) => {
     const adminHtml = await pageText('/admin');
     assert.match(adminHtml, /\/comanda\.js/);
     assert.match(await pageText('/admin.js'), /Imprimir comanda/);
+    assert.match(await pageText('/admin.js'), /Senha temporária pro dono/);
+    assert.match(lojaJs, /Primeiro acesso: troca sua senha/);
+    assert.match(lojaJs, /\/api\/panel\/store\/password/);
     const css = await pageText('/styles.css');
     assert.match(css, /@media print/); assert.match(css, /80mm/);
     assert.match(css, /#comanda-print/);
 
-    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split, alerta sonoro, comanda).');
+    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split, alerta sonoro, comanda, ITALIANBOX aguardando dono).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
