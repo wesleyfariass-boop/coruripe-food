@@ -1823,6 +1823,15 @@ const mpMock = http.createServer((req, res) => {
       'anúncio abaixo das categorias, antes das lojas');
     const clienteCss = await pageText('/cliente.css');
     assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
+    // convite pra contratar anúncio: sempre na home, abaixo do carrossel
+    assert.match(homeHtml, /Anuncie aqui/, 'home chama pra anunciar');
+    assert.match(homeHtml, /Quer anunciar sua loja\?/, 'convite curto pra contratar anúncio');
+    assert.match(homeHtml, /https:\/\/wa\.me\/5582991116249\?text=Quero%20anunciar%20no%20Coruripe%20Food/,
+      'botão abre o WhatsApp do Wesley com mensagem pronta');
+    assert.ok(homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('banner-anuncie')
+      && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('Lojas em destaque'),
+      'convite abaixo do carrossel de anúncios, antes das lojas');
+    assert.match(clienteCss, /\.banner-anuncie\{/, 'visual do convite de anúncio');
     assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
     assert.match(clienteCss, /\.pay\{display:grid;grid-template-columns:1fr 1fr 1fr/, 'Pix/cartão/dinheiro lado a lado');
     assert.match(homeHtml, /Pix, cartão ou dinheiro/, 'home anuncia dinheiro na entrega');
