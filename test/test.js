@@ -1909,9 +1909,14 @@ const mpMock = http.createServer((req, res) => {
     assert.match(clientJs, /function fecharBusca\(\)[\s\S]*?'q'\)\.value = ''[\s\S]*?renderStores\(\)/,
       'fechar busca limpa o filtro');
     assert.match(clienteCss, /\.busca\[hidden\]\{display:none\}/, 'busca escondida não ocupa espaço');
-    // topo com foto da Praia do Pontal (farol) sob véu vermelho + crédito
-    assert.match(clienteCss, /\.topo\{background:linear-gradient\(180deg,rgba\(244,0,47,\.80\)[\s\S]*?url\('\/images\/pontal-coruripe\.jpg'\)/,
-      'topo com foto do Pontal sob véu vermelho');
+    // topo com foto da Praia do Pontal (farol) limpa, sem véu + crédito;
+    // nome/endereço legíveis pela sombra sobre a foto
+    assert.match(clienteCss, /\.topo\{background:url\('\/images\/pontal-coruripe\.jpg'\) center 42%\/cover no-repeat,var\(--vermelho2\);/,
+      'topo com foto do Pontal sem véu');
+    assert.doesNotMatch(clienteCss, /\.topo\{background:linear-gradient/,
+      'topo sem véu sobre a foto');
+    assert.match(clienteCss, /\.topo-nome,\.topo-addr\{text-shadow:0 1px 2px rgba\(0,0,0,\.90\),0 2px 10px rgba\(0,0,0,\.70\)/,
+      'nome/endereço com sombra forte sobre a foto');
     assert.match(homeHtml, /Foto do topo: Praia do Pontal de Coruripe — enviada pelo Wesley/,
       'crédito da foto do topo na home');
     const fotoTopo = await fetch(base + '/images/pontal-coruripe.jpg');
@@ -1939,7 +1944,8 @@ const mpMock = http.createServer((req, res) => {
     assert.match(clienteCss, /\.banner-anuncie\{/, 'visual do convite de anúncio');
     assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
     assert.match(clienteCss, /\.pay\{display:grid;grid-template-columns:1fr 1fr 1fr/, 'Pix/cartão/dinheiro lado a lado');
-    assert.match(homeHtml, /Pix, cartão ou dinheiro/, 'home anuncia dinheiro na entrega');
+    assert.doesNotMatch(homeHtml, /⚡ Pix, cartão ou dinheiro<small>no app ou na entrega<\/small>/,
+      'faixa abaixo do topo sem texto de pagamento');
     assert.match(cadastrarHtml, /dinheiro na entrega/, 'cadastro explica o dinheiro');
     assert.match(cadastrarHtml, /acumulada e desconta sozinha/, 'cadastro explica o acumulado');
     assert.match(adminJs, /onclick="tab\('lojas'\)"[^>]*>← Lojas</, 'ADM: setinha volta pra aba Lojas');
