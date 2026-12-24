@@ -245,6 +245,10 @@ let ads=[], editingAd=null;
 async function viewAnuncios(){
   const [list, allStores]=await Promise.all([api('/api/admin/ads'),api('/api/admin/stores')]);
   ads=list; stores=allStores;
+  // id de edição que não está mais na lista (anúncio apagado ou lista
+  // recarregada sem ele): volta a ser "anúncio novo", senão o Publicar
+  // mandava PATCH num id morto e dava "anúncio não encontrado".
+  if(editingAd&&!ads.some(a=>a.id===editingAd))editingAd=null;
   const e=editingAd?ads.find(a=>a.id===editingAd):null;
   const destino=a=>a.storeId?'🏪 abre a loja '+esc(a.storeName):'🔗 '+esc(a.link);
   $('view').innerHTML=`${backBtn()}<h2>📣 Anúncios</h2>
@@ -283,11 +287,19 @@ async function submitAd(){
     active:$('ad_active').checked};
   if(!b.title)return toast('Bota o título do anúncio.');
   if(!b.storeId&&!b.link)return toast('Escolhe a loja ou cola o link de destino.');
-  try{if(editingAd)await api('/api/admin/ads/'+editingAd,{method:'PATCH',body:JSON.stringify(b)});
+  // Só edita (PATCH) se o anúncio ainda existe na lista; id velho cria
+  // um novo (POST). Se sumir entre abrir e publicar, o 404 vira criação.
+  const editing=(editingAd&&ads.some(a=>a.id===editingAd))?editingAd:null;
+  try{if(editing)await api('/api/admin/ads/'+editing,{method:'PATCH',body:JSON.stringify(b)});
     else await api('/api/admin/ads',{method:'POST',body:JSON.stringify(b)});
-    editingAd=null;toast('Anúncio salvo! 📣');viewAnuncios();}catch(e){toastError(e);}
+    editingAd=null;toast('Anúncio salvo! 📣');viewAnuncios();}
+  catch(e){if(editing&&/anúncio não encontrado/.test(String(e&&e.message||''))){
+      try{await api('/api/admin/ads',{method:'POST',body:JSON.stringify(b)});
+        editingAd=null;toast('Anúncio salvo! 📣');viewAnuncios();return;}catch(e2){toastError(e2);return;}}
+    toastError(e);}
 }
-async function toggleAd(id,active){try{await api('/api/admin/ads/'+id,{method:'PATCH',body:JSON.stringify({active})});viewAnuncios();}catch(e){toastError(e);}}
+async function toggleAd(id,active){try{await api('/api/admin/ads/'+id,{method:'PATCH',body:JSON.stringify({active})});viewAnuncios();}
+  catch(e){if(/anúncio não encontrado/.test(String(e&&e.message||'')))viewAnuncios();else toastError(e);}}
 async function deleteAd(id,title){if(!confirm('Apagar o anúncio '+title+'?'))return;
   try{await api('/api/admin/ads/'+id,{method:'DELETE'});if(editingAd===id)editingAd=null;viewAnuncios();}catch(e){toastError(e);}}
 async function viewEntregadores(){
