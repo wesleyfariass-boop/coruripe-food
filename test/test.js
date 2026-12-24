@@ -237,8 +237,9 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(combo.price, 62); assert.match(combo.description, /21 peças/);
     assert.strictEqual(r.body.items.find((i) => i.name === 'Temaki Salmão Hot Frito').price, 37);
 
-    // pagamento SÓ Pix/cartão no app: SENSHI ainda sem MP neste teste não
-    // recebe pedido (nem Pix manual, nem dinheiro, nem cartão na entrega)
+    // Pix, cartão no app ou dinheiro: SENSHI ainda sem MP neste teste não
+    // recebe pedido em método nenhum (nem dinheiro — precisa do split
+    // pra descontar a comissão acumulada); cartão na entrega segue fora
     assert.strictEqual(r.body.store.paymentEnabled, false, 'sem MP: pagamento não liberado');
     const ordersBeforeBlocked = app.stateForTest().orders.length;
     for (const payment of ['pix', 'dinheiro', 'cartao', 'boleto']) {
@@ -247,8 +248,8 @@ const mpMock = http.createServer((req, res) => {
         bairro: 'Pindorama', payment, email: 'cliente@exemplo.com', changeFor: 100,
         items: [{ id: combo.id, qty: 1 }] }) });
       assert.strictEqual(r.status, 400, payment + ' recusado sem MP/na entrega');
-      assert.match(r.body.error, payment === 'pix' ? /ainda não liberou pagamento no app/
-        : /só no Pix ou cartão de crédito no app/);
+      assert.match(r.body.error, ['pix', 'dinheiro'].includes(payment)
+        ? /ainda não liberou pagamento no app/ : /cartão na entrega não é aceito/);
     }
     assert.strictEqual(app.stateForTest().orders.length, ordersBeforeBlocked,
       'pagamento recusado não cria pedido');
@@ -262,13 +263,12 @@ const mpMock = http.createServer((req, res) => {
     assert.match(cbSenshi.headers.get('location'), /mp=ok/);
     r = await call('/api/stores');
     assert.strictEqual(r.body[0].paymentEnabled, true, 'SENSHI conectado: pagamento liberado');
-    // dinheiro/cartão na entrega continuam recusados mesmo conectado
-    for (const payment of ['dinheiro', 'cartao']) {
-      r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
-        storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
-        bairro: 'Pindorama', payment, changeFor: 100, items: [{ id: combo.id, qty: 1 }] }) });
-      assert.strictEqual(r.status, 400); assert.match(r.body.error, /dinheiro e cartão na entrega não são aceitos/);
-    }
+    // cartão na entrega continua recusado mesmo conectado (dinheiro
+    // conectado passa — testado na seção do dinheiro acumulado)
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'cartao', changeFor: 100, items: [{ id: combo.id, qty: 1 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /cartão na entrega não é aceito/);
     // pedido SENSHI no Pix: Combo 01 em Pindorama (taxa 3) = 65, comissão 0
     r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
       storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
@@ -386,8 +386,9 @@ const mpMock = http.createServer((req, res) => {
       assert.strictEqual(r.status, 400, payment + ' recusado em loja sem MP');
     }
     assert.strictEqual(app.stateForTest().orders.length, ordersBeforeVitrine);
-    // pedido ANTIGO em dinheiro (de antes da regra) continua no histórico:
-    // lista no painel da loja e comissiona como "te deve" (10% de 77,80)
+    // pedido ANTIGO em dinheiro continua no histórico: lista no painel
+    // da loja e a comissão dele (10% de 77,80) entra como ACUMULADA a
+    // descontar no próximo Pix/cartão, não como recebida nem "te deve"
     const oldCashOrder = { id: 'ped_antigo_dinheiro', number: 900, storeId: 'vitrine-teste',
       storeName: 'Vitrine Teste', customerName: 'Cliente Antigo', whatsapp: '82999999999',
       address: 'Rua B, 2', bairro: 'Santa Terezinha', reference: '', payment: 'dinheiro',
@@ -428,10 +429,13 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(r.status, 201);
     r = await call('/api/admin/commission', { headers: adminH });
     const pizz = r.body.rows.find((x) => x.storeId === 'vitrine-teste');
-    assert.strictEqual(pizz.commissionDue, 7.78); assert.strictEqual(pizz.sales, 77.80);
+    assert.deepStrictEqual([pizz.commissionDue, pizz.commissionAccumulated, pizz.accumulatedTotal],
+      [0, 7.78, 7.78], 'dinheiro antigo = acumulada a descontar');
+    assert.strictEqual(pizz.sales, 77.80);
     assert.strictEqual(r.body.rows.find((x) => x.storeId === 'senshi').commissionDue, 0);
     assert.strictEqual(r.body.rows.find((x) => x.storeId === 'vitrine-teste').pendingOwner, false);
-    assert.strictEqual(r.body.totalDue, 8.38, '7,78 antiga + 0,60 comissão de entrega do SENSHI aguardando Pix');
+    assert.strictEqual(r.body.totalAccumulated, 7.78);
+    assert.strictEqual(r.body.totalDue, 8.38, '7,78 acumulada + 0,60 comissão de entrega do SENSHI aguardando Pix');
     // SENSHI não pode ser apagado; loja teste pode
     r = await call('/api/admin/stores/senshi', { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 400);
@@ -702,16 +706,17 @@ const mpMock = http.createServer((req, res) => {
         bairro: 'Pindorama', payment, email: 'cliente@exemplo.com', changeFor: 100,
         items: [{ id: comboVitrine.id, qty: 1 }] }) });
       assert.strictEqual(r.status, 400, payment + ' recusado sem MP');
-      assert.match(r.body.error, payment === 'pix' ? /ainda não liberou pagamento no app/
-        : /só no Pix ou cartão de crédito no app/);
+      assert.match(r.body.error, ['pix', 'dinheiro'].includes(payment)
+        ? /ainda não liberou pagamento no app/ : /cartão na entrega não é aceito/);
     }
     assert.strictEqual(app.stateForTest().orders.length, ordersBeforeSemMp, 'sem MP não cria pedido');
     assert.strictEqual(mpCalls.filter((c) => c.url === '/v1/payments').length, paymentsBefore);
-    // e o pedido antigo em dinheiro segue comissionando como "te deve"
+    // e o pedido antigo em dinheiro segue como acumulada a descontar
     r = await call('/api/admin/commission', { headers: adminH });
     const vitrineRow = r.body.rows.find((x) => x.storeId === 'vitrine-teste');
-    assert.deepStrictEqual([vitrineRow.orders, vitrineRow.sales, vitrineRow.commissionReceived, vitrineRow.commissionDue],
-      [1, 77.80, 0, 7.78], 'histórico antigo em dinheiro intacto na comissão');
+    assert.deepStrictEqual([vitrineRow.orders, vitrineRow.sales, vitrineRow.commissionReceived,
+      vitrineRow.commissionDue, vitrineRow.accumulatedTotal],
+      [1, 77.80, 0, 0, 7.78], 'histórico antigo em dinheiro intacto na comissão');
 
     // ---------- cartão de crédito no app (Brick + split) ----------
     const cardBody = (storeId, itemId, token) => ({ storeId, customerName: 'Teste',
@@ -1341,6 +1346,295 @@ const mpMock = http.createServer((req, res) => {
       whatsapp: '82988882222', password: 'entrega123' }) });
     assert.strictEqual(r.status, 403, 'desativado não entra');
 
+    // ---------- dinheiro: comissão acumulada desconta no próximo Pix/cartão ----------
+    // Ideia do Wesley: vendeu em dinheiro, a comissão (itens + entrega)
+    // acumula; na próxima venda Pix/cartão o split desconta as duas.
+    r = await call('/api/admin/stores', { method: 'POST', headers: adminH, body: JSON.stringify({
+      name: 'Dinheiro Teste', category: 'Teste', whatsapp: '82966665555', commissionPct: 10,
+      password: 'dinheiro123' }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    r = await call('/api/admin/stores/dinheiro-teste/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Prato Dinheiro', price: 50, category: 'Teste' }) });
+    const dinheiroItem = r.body.id;
+    r = await call('/api/admin/stores/dinheiro-teste/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Item Barato', price: 5, category: 'Teste' }) });
+    const baratoItem = r.body.id;
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'dinheiro-teste', password: 'dinheiro123' }) });
+    const dinheiroH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/panel/store/password', { method: 'POST', headers: dinheiroH,
+      body: JSON.stringify({ current: 'dinheiro123', next: 'dinheiro456' }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/admin/stores/dinheiro-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ pendingOwner: false, open: true }) });
+    assert.strictEqual(r.body.paymentEnabled, false, 'sem MP: nem dinheiro recebe');
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'dinheiro-teste', customerName: 'Teste', whatsapp: '82999999999',
+      address: 'Rua G, 7', bairro: 'Pindorama', payment: 'dinheiro', changeFor: 100,
+      items: [{ id: dinheiroItem, qty: 1 }] }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /inclusive em dinheiro/);
+    r = await call('/api/panel/mp/connect', { headers: dinheiroH });
+    const cbDinheiro = await fetch(base + '/api/mp/callback?code=codigo-teste&state='
+      + encodeURIComponent(new URL(r.body.url).searchParams.get('state')), { redirect: 'manual' });
+    assert.match(cbDinheiro.headers.get('location'), /mp=ok/);
+    await call('/api/panel/store/open', { method: 'PATCH', headers: dinheiroH,
+      body: JSON.stringify({ open: true }) });
+    r = await call('/api/admin/coupons', { method: 'POST', headers: adminH, body: JSON.stringify({
+      code: 'DINHEIRO5', type: 'valor', value: 5, minOrder: 0, storeId: 'dinheiro-teste', maxUses: 2 }) });
+    assert.strictEqual(r.status, 201);
+    const cashBody = (itemId, extra = {}) => ({ storeId: 'dinheiro-teste', customerName: 'Teste',
+      whatsapp: '82999999999', address: 'Rua G, 7', bairro: 'Pindorama', payment: 'dinheiro',
+      changeFor: 100, items: [{ id: itemId, qty: 1 }], ...extra });
+    const pixBody = (itemId) => ({ storeId: 'dinheiro-teste', customerName: 'Teste',
+      whatsapp: '82999999999', address: 'Rua G, 7', bairro: 'Pindorama', payment: 'pix',
+      email: 'cliente@exemplo.com', items: [{ id: itemId, qty: 1 }] });
+    const balanceOf = async (h) => (await call('/api/panel/store', { headers: h })).body.commissionBalance;
+    const commissionRow = async (storeId) => (await call('/api/admin/commission', { headers: adminH }))
+      .body.rows.find((x) => x.storeId === storeId);
+    const sentFee = (orderId) => JSON.parse(mpCalls.filter((c) => c.method === 'POST'
+      && c.url === '/v1/payments' && JSON.parse(c.body).external_reference === orderId).pop().body);
+    // 1) dinheiro com cupom acumula: itens 45 -> 4,50 + entrega 0,60 = 5,10
+    r = await call('/api/orders', { method: 'POST',
+      body: JSON.stringify(cashBody(dinheiroItem, { couponCode: 'DINHEIRO5' })) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.payment, r.body.order.paymentStatus, r.body.order.total,
+      r.body.order.changeFor, r.body.order.commissionAmount, r.body.order.deliveryCommissionAmount,
+      r.body.order.cashCommissionAmount, r.body.cash.commissionAccumulated],
+      ['dinheiro', 'na_entrega', 48, 100, 4.5, 0.6, 5.1, 5.1], 'dinheiro acumula itens+entrega');
+    const cashOrder1 = r.body.order.id;
+    let bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.itemAmount, bal.deliveryAmount, bal.reserved, bal.available],
+      [5.1, 4.5, 0.6, 0, 5.1], 'painel da loja mostra o acumulado');
+    let dRow = await commissionRow('dinheiro-teste');
+    assert.deepStrictEqual([dRow.commissionReceived, dRow.deliveryCommissionReceived,
+      dRow.commissionAccumulated, dRow.deliveryCommissionAccumulated, dRow.accumulatedTotal, dRow.commissionDue],
+      [0, 0, 4.5, 0.6, 5.1, 0], 'mês: acumulada a descontar, não recebida');
+    r = await call('/api/orders/' + cashOrder1);
+    assert.deepStrictEqual([r.body.payment, r.body.changeFor], ['dinheiro', 100],
+      'acompanhamento mostra dinheiro e troco');
+    r = await call('/api/admin/coupons', { headers: adminH });
+    assert.strictEqual(r.body.find((c) => c.code === 'DINHEIRO5').uses, 1, 'dinheiro conta uso do cupom');
+    // troco menor que o total: recusado, sem pedido, sem acumular
+    const ordersBeforeChange = app.stateForTest().orders.length;
+    r = await call('/api/orders', { method: 'POST',
+      body: JSON.stringify(cashBody(dinheiroItem, { changeFor: 10 })) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /troco inválido/);
+    assert.strictEqual(app.stateForTest().orders.length, ordersBeforeChange);
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 5.1);
+    // dinheiro recusado pela loja sai do acumulado e devolve o cupom
+    r = await call('/api/orders', { method: 'POST',
+      body: JSON.stringify(cashBody(dinheiroItem, { couponCode: 'DINHEIRO5' })) });
+    const cashRefused = r.body.order.id;
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 10.2);
+    r = await call('/api/panel/orders/' + cashRefused + '/status',
+      { method: 'PATCH', headers: dinheiroH, body: JSON.stringify({ status: 'recusado' }) });
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 5.1, 'recusado não acumula');
+    r = await call('/api/admin/coupons', { headers: adminH });
+    assert.strictEqual(r.body.find((c) => c.code === 'DINHEIRO5').uses, 1, 'recusado devolve o cupom');
+    // entregador também pra pedido em dinheiro aceito
+    await call('/api/panel/orders/' + cashOrder1 + '/status',
+      { method: 'PATCH', headers: dinheiroH, body: JSON.stringify({ status: 'aceito' }) });
+    r = await call('/api/panel/orders/' + cashOrder1 + '/call-courier',
+      { method: 'POST', headers: dinheiroH, body: '{}' });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.strictEqual(r.body.order.delivery.status, 'ofertada');
+    await call('/api/panel/orders/' + cashOrder1 + '/cancel-courier',
+      { method: 'POST', headers: dinheiroH, body: '{}' });
+    // 2) Pix seguinte desconta as duas: própria 5,60 + acumulado 5,10 = 10,70
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(pixBody(dinheiroItem)) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const pixOrder1 = r.body.order.id;
+    assert.deepStrictEqual([sentFee(pixOrder1).transaction_amount, sentFee(pixOrder1).application_fee],
+      [53, 10.7], 'split desconta comissão do pedido + acumulado');
+    assert.deepStrictEqual([r.body.order.accumulatedCommission.status,
+      r.body.order.accumulatedCommission.amount, r.body.order.accumulatedCommission.itemAmount,
+      r.body.order.accumulatedCommission.deliveryAmount], ['reservada', 5.1, 4.5, 0.6]);
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved, bal.available], [5.1, 5.1, 0],
+      'pendente não baixa: fica reservado');
+    // outro Pix enquanto o primeiro aguarda NÃO desconta o mesmo acumulado
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(pixBody(baratoItem)) });
+    const pixOrder2 = r.body.order.id;
+    assert.strictEqual(sentFee(pixOrder2).application_fee, 1.1, 'sem reserva dupla do acumulado');
+    assert.strictEqual(r.body.order.accumulatedCommission, null);
+    // Pix recusado não baixa o acumulado (segue reservado no primeiro)
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === pixOrder2).mp.paymentId] = 'rejected';
+    r = await call('/api/orders/' + pixOrder2 + '/payment');
+    assert.strictEqual(r.body.paymentStatus, 'pagamento_recusado');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved], [5.1, 5.1], 'recusado não baixa');
+    // aprovou o primeiro: baixa o acumulado e cai tudo como recebida
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === pixOrder1).mp.paymentId] = 'approved';
+    r = await call('/api/orders/' + pixOrder1 + '/payment');
+    assert.strictEqual(r.body.paymentStatus, 'pago');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved, bal.available], [0, 0, 0], 'aprovou: baixou');
+    r = await call('/api/panel/orders', { headers: dinheiroH });
+    assert.strictEqual(r.body.find((o) => o.id === pixOrder1).accumulatedCommission.status, 'descontada');
+    dRow = await commissionRow('dinheiro-teste');
+    assert.deepStrictEqual([dRow.orders, dRow.sales, dRow.commissionReceived,
+      dRow.deliveryCommissionReceived, dRow.accumulatedTotal], [2, 95, 9.5, 1.2, 0],
+      'recebida = própria do Pix + acumulado descontado');
+    // 3) cartão recusado não baixa (nem na hora, nem depois de pendente)
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cashBody(dinheiroItem)) });
+    assert.strictEqual(r.body.order.cashCommissionAmount, 5.6);
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 5.6);
+    r = await call('/api/orders', { method: 'POST',
+      body: JSON.stringify(cardBody('dinheiro-teste', dinheiroItem, 'token-recusado')) });
+    assert.strictEqual(r.status, 402, 'cartão recusado na hora');
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 5.6, 'recusado na hora não baixa');
+    r = await call('/api/orders', { method: 'POST',
+      body: JSON.stringify(cardBody('dinheiro-teste', dinheiroItem, 'token-pendente')) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const pendingCashCard = r.body.order.id;
+    assert.strictEqual(sentFee(pendingCashCard).application_fee, 11.2, 'cartão também desconta as duas');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved], [5.6, 5.6]);
+    mpCardStatusById[r.body.order.mp.paymentId] = 'rejected';
+    r = await call('/api/orders/' + pendingCashCard + '/payment');
+    assert.strictEqual(r.body.paymentStatus, 'pagamento_recusado');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved, bal.available], [5.6, 0, 5.6],
+      'cartão recusado libera a reserva');
+    r = await call('/api/panel/orders', { headers: dinheiroH });
+    assert.strictEqual(r.body.find((o) => o.id === pendingCashCard).accumulatedCommission.status, 'liberada');
+    // 4) acumulado maior que o pedido: desconta o que der (limitado ao
+    // total) e o resto continua acumulado
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(cashBody(dinheiroItem)) });
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 11.2);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(pixBody(baratoItem)) });
+    const pixParcial = r.body.order.id;
+    assert.deepStrictEqual([sentFee(pixParcial).transaction_amount, sentFee(pixParcial).application_fee],
+      [8, 8], 'fee limitada ao total do pagamento');
+    assert.strictEqual(r.body.order.accumulatedCommission.amount, 6.9, 'descontou parcial');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.reserved, bal.available], [11.2, 6.9, 4.3]);
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === pixParcial).mp.paymentId] = 'approved';
+    r = await call('/api/orders/' + pixParcial + '/payment');
+    assert.strictEqual(r.body.paymentStatus, 'pago');
+    bal = await balanceOf(dinheiroH);
+    assert.deepStrictEqual([bal.accumulated, bal.itemAmount, bal.deliveryAmount], [4.3, 3.84, 0.46],
+      'resto continua acumulado');
+    // 5) estorno devolve o acumulado descontado
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(pixBody(dinheiroItem)) });
+    const pixEstorno = r.body.order.id;
+    assert.strictEqual(sentFee(pixEstorno).application_fee, 9.9, '5,60 própria + 4,30 acumulado');
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === pixEstorno).mp.paymentId] = 'approved';
+    await call('/api/orders/' + pixEstorno + '/payment');
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 0);
+    const estornoPaymentId = app.stateForTest().orders.find((o) => o.id === pixEstorno).mp.paymentId;
+    mpPixStatusById[estornoPaymentId] = 'refunded';
+    const manifestEstorno = 'id:' + estornoPaymentId + ';request-id:req-estorno;ts:1700000002;';
+    const v1Estorno = crypto.createHmac('sha256', 'webhook-teste').update(manifestEstorno).digest('hex');
+    r = await call('/api/mp/webhook?data.id=' + estornoPaymentId + '&type=payment',
+      { method: 'POST', headers: { 'x-signature': 'ts=1700000002,v1=' + v1Estorno, 'x-request-id': 'req-estorno' },
+        body: JSON.stringify({ type: 'payment', data: { id: estornoPaymentId } }) });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.paymentStatus, 'estornado');
+    bal = await balanceOf(dinheiroH);
+    assert.strictEqual(bal.accumulated, 4.3, 'estorno devolve o acumulado');
+    dRow = await commissionRow('dinheiro-teste');
+    assert.deepStrictEqual([dRow.commissionReceived, dRow.deliveryCommissionReceived, dRow.accumulatedTotal],
+      [16.16, 2.54, 4.3], 'estornado sai da recebida e volta pra acumulada');
+    // próximo Pix desconta o devolvido e zera
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify(pixBody(dinheiroItem)) });
+    const pixFinal = r.body.order.id;
+    assert.strictEqual(sentFee(pixFinal).application_fee, 9.9);
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === pixFinal).mp.paymentId] = 'approved';
+    await call('/api/orders/' + pixFinal + '/payment');
+    assert.strictEqual((await balanceOf(dinheiroH)).accumulated, 0);
+    // 6) SENSHI 0% itens: dinheiro acumula só a parte da entrega
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'dinheiro', changeFor: 100, items: [{ id: combo.id, qty: 1 }] }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.order.total, r.body.order.commissionAmount,
+      r.body.order.cashCommissionAmount], [65, 0, 0.6], 'SENSHI dinheiro: só entrega acumula');
+    bal = await balanceOf(storeH);
+    assert.deepStrictEqual([bal.accumulated, bal.itemAmount, bal.deliveryAmount], [0.6, 0, 0.6]);
+    r = await call('/api/orders', { method: 'POST', body: JSON.stringify({
+      storeId: 'senshi', customerName: 'Teste', whatsapp: '82999999999', address: 'Rua A, 1',
+      bairro: 'Pindorama', payment: 'pix', email: 'cliente@exemplo.com',
+      items: [{ id: combo.id, qty: 1 }] }) });
+    const senshiPixCash = r.body.order.id;
+    assert.strictEqual(sentFee(senshiPixCash).application_fee, 1.2,
+      'SENSHI Pix: entrega do pedido + entrega acumulada do dinheiro');
+    mpPixStatusById[app.stateForTest().orders.find((o) => o.id === senshiPixCash).mp.paymentId] = 'approved';
+    await call('/api/orders/' + senshiPixCash + '/payment');
+    assert.strictEqual((await balanceOf(storeH)).accumulated, 0, 'SENSHI zerou o acumulado');
+    assert.strictEqual((await commissionRow('senshi')).accumulatedTotal, 0);
+
+    // ---------- relatório só das comissões: dia/semana/mês/ano ----------
+    // Semana = segunda a domingo, período no horário de Coruripe.
+    app.stateForTest().stores.push({ id: 'relatorio-teste', name: 'Relatório Teste',
+      category: 'Teste', whatsapp: '82955554444', commissionPct: 10, items: [] });
+    const localKey = (date) => {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Maceio', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .formatToParts(date).map((x) => [x.type, x.value]));
+      return `${p.year}-${p.month}-${p.day}`;
+    };
+    const todayKey = localKey(new Date());
+    const daysAgo = (n) => {
+      const [y, m, d] = todayKey.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d, 12) - n * 86400e3).toISOString().slice(0, 10);
+    };
+    const relOrder = (id, key, payment, commissionAmount, deliveryCommissionAmount) => ({
+      id, number: 950, storeId: 'relatorio-teste', storeName: 'Relatório Teste',
+      customerName: 'Teste', whatsapp: '82999999999', address: 'Rua C, 3',
+      bairro: 'Pindorama', payment, items: [], subtotal: commissionAmount * 10,
+      discount: 0, deliveryFee: 3, total: commissionAmount * 10 + 3,
+      commissionPct: 10, commissionAmount, deliveryCommissionAmount,
+      status: 'entregue', paymentStatus: payment === 'dinheiro' ? 'na_entrega' : 'pago',
+      ...(payment === 'dinheiro' ? {} : { mp: { paymentId: id } }),
+      createdAt: key + 'T15:00:00.000Z' });
+    app.stateForTest().orders.push(
+      relOrder('rel_dinheiro_hoje', todayKey, 'dinheiro', 1, 0.5),
+      relOrder('rel_pix_hoje', todayKey, 'pix', 16, 3),
+      relOrder('rel_dinheiro_8d', daysAgo(8), 'dinheiro', 2, 0.5),
+      relOrder('rel_dinheiro_40d', daysAgo(40), 'dinheiro', 4, 0.5),
+      relOrder('rel_dinheiro_400d', daysAgo(400), 'dinheiro', 8, 0.5));
+    const relRow = async (period) => {
+      const res = await call('/api/admin/commission?period=' + period, { headers: adminH });
+      assert.strictEqual(res.status, 200, 'relatório ' + period);
+      assert.strictEqual(res.body.period, period);
+      return [res.body, res.body.rows.find((x) => x.storeId === 'relatorio-teste')];
+    };
+    let [relBody, rel] = await relRow('dia');
+    assert.deepStrictEqual([relBody.from, relBody.to], [todayKey, todayKey], 'dia = hoje');
+    assert.deepStrictEqual([rel.orders, rel.commissionReceived, rel.deliveryCommissionReceived,
+      rel.commissionAccumulated, rel.deliveryCommissionAccumulated, rel.accumulatedTotal,
+      rel.commissionDue], [2, 16, 3, 1, 0.5, 1.5, 0], 'dia: já caiu + acumulada do dinheiro');
+    [relBody, rel] = await relRow('semana');
+    assert.deepStrictEqual([rel.orders, rel.commissionAccumulated], [2, 1],
+      'semana seg–dom: dinheiro de 8 dias atrás fica fora');
+    const [ty, tm, td] = todayKey.split('-').map(Number);
+    const mondayKey = new Date(Date.UTC(ty, tm - 1, td, 12)
+      - ((new Date(Date.UTC(ty, tm - 1, td, 12)).getUTCDay() + 6) % 7) * 86400e3)
+      .toISOString().slice(0, 10);
+    assert.strictEqual(relBody.from, mondayKey, 'semana começa na segunda');
+    assert.strictEqual(new Date(relBody.to + 'T12:00:00Z').getUTCDay(), 0,
+      'semana termina no domingo');
+    const sameMonth = (k) => k.slice(0, 7) === todayKey.slice(0, 7);
+    const sameYear = (k) => k.slice(0, 4) === todayKey.slice(0, 4);
+    [, rel] = await relRow('mes');
+    assert.strictEqual(rel.commissionAccumulated,
+      1 + (sameMonth(daysAgo(8)) ? 2 : 0) + (sameMonth(daysAgo(40)) ? 4 : 0), 'mês atual');
+    [relBody, rel] = await relRow('ano');
+    assert.deepStrictEqual([relBody.from, relBody.to],
+      [todayKey.slice(0, 4) + '-01-01', todayKey.slice(0, 4) + '-12-31'], 'ano = jan–dez');
+    assert.strictEqual(rel.commissionAccumulated,
+      1 + (sameYear(daysAgo(8)) ? 2 : 0) + (sameYear(daysAgo(40)) ? 4 : 0),
+      'ano: dinheiro de 400 dias atrás fica fora');
+    assert.ok(relBody.totalItemCommission >= 17 && relBody.totalDeliveryCommission >= 3.5,
+      'totais itens/entrega no relatório');
+    r = await call('/api/admin/commission?period=banana', { headers: adminH });
+    assert.strictEqual(r.body.period, 'mes', 'período inválido cai no mês');
+    r = await call('/api/admin/commission?month=' + todayKey.slice(0, 7), { headers: adminH });
+    assert.strictEqual(r.body.period, 'mes', '?month= antigo continua valendo');
+    r = await call('/api/admin/commission?period=dia');
+    assert.strictEqual(r.status, 401, 'relatório só com login do ADM');
+
     // alerta sonoro + comanda imprimível (frontend do painel/ADM)
     const pageText = async (p) => { const res = await fetch(base + p);
       assert.strictEqual(res.status, 200, p); return res.text(); };
@@ -1449,19 +1743,44 @@ const mpMock = http.createServer((req, res) => {
     assert.match(adminJs, /viewEntregadores/, 'lista de entregadores no ADM');
     assert.match(adminJs, /Comissão da entrega/, '% da entrega configurável no ADM');
     assert.match(lojaJs, /Chamar entregador/, 'loja chama entregador no painel');
+    // dinheiro na entrega (checkout, painel, ADM, comanda, cadastro)
+    assert.match(clientJs, /'dinheiro','💵 Dinheiro'/, 'checkout com Dinheiro');
+    assert.match(clientJs, /Troco pra quanto\?/, 'campo de troco no checkout');
+    assert.match(clientJs, /dinheiro na entrega/, 'sucesso/acompanhamento em dinheiro');
+    assert.match(lojaHtml, /balancebox/, 'card do acumulado no painel da loja');
+    assert.match(lojaJs, /Comissão acumulada do dinheiro/, 'painel mostra o acumulado');
+    assert.match(lojaJs, /desconta sozinha na próxima venda Pix\/cartão/, 'explica o desconto automático');
+    assert.match(adminJs, /<th>Acumulada<\/th>/, 'coluna do acumulado no ADM');
+    assert.match(adminJs, /Comissão acumulada do dinheiro/, 'acumulado por loja no ADM');
+    // relatório só das comissões: botões curtos Dia/Semana/Mês/Ano
+    for (const lb of ['📅 Dia', '🗓️ Semana', '📆 Mês', '🎯 Ano'])
+      assert.ok(adminJs.includes(lb), 'botão ' + lb + ' no relatório de comissões');
+    assert.match(adminJs, /\/api\/admin\/commission\?period=/, 'relatório busca por período');
+    assert.match(adminJs, /💰 Itens/, 'total de itens no relatório');
+    assert.match(adminJs, /🛵 Entrega/, 'total de entrega no relatório');
+    assert.match(adminJs, /DINHEIRO NA ENTREGA/, 'selo de dinheiro nos pedidos do ADM');
+    assert.match(comandaJs, /DINHEIRO NA ENTREGA/, 'selo de dinheiro na comanda');
+    assert.match(comandaJs, /Troco pra/, 'troco na comanda');
     const css = await pageText('/styles.css');
     assert.match(css, /@media print/); assert.match(css, /80mm/);
     assert.match(css, /#comanda-print/);
     // setinha de voltar (←) visível e consistente em todas as telas
     assert.match(css, /\.back\{[^}]*border-radius:999px/, 'botão voltar em pílula');
     // abas do ADM em barra de ícones compacta: ícone + nome curtinho, sem rolar
-    assert.match(css, /\.tabs\{display:flex;gap:5px/, 'barra de abas sem rolagem');
+    assert.match(css, /\.tabs\{display:flex;gap:3px/, 'barra de abas sem rolagem');
     assert.doesNotMatch(css, /\.tabs\{[^}]*overflow-x:auto/, 'abas do ADM não rolam mais');
     assert.match(css, /\.tabs \.chip\{flex:1 1 0/, 'abas dividem a largura da tela');
-    assert.match(css, /\.tabs \.chip \.ic\{font-size:21px/, 'ícone da aba');
-    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['📣','Anúncios'],['🛵','Entrega'],['⚙️','Config']])
+    assert.match(css, /\.tabs \.chip \.ic\{font-size:19px/, 'ícone da aba');
+    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['📣','Anúncios'],['🛵','Entrega'],['%','Taxa'],['🔑','Senha'],['⚙️','Config']])
       assert.ok(adminHtml.includes(`<span class="ic">${ic}</span><span class="lb">${lb}</span>`), `aba ${lb} com ícone`);
     assert.doesNotMatch(adminHtml, />Comissão do mês<\/button>|>🛵 Entrega Coruripe Food<\/button>/, 'nomes grandes fora das abas');
+    // comissão da entrega e trocar senha: cada um na sua aba, fora do Config
+    assert.match(adminJs, /taxa:viewTaxa,senha:viewSenha/, 'abas Taxa e Senha ligadas');
+    assert.match(adminJs, /async function viewTaxa\(\)\{[\s\S]*?Comissão da entrega[\s\S]*?saveDeliveryPct/, 'aba Taxa com a % da entrega');
+    assert.match(adminJs, /function viewSenha\(\)\{[\s\S]*?Trocar senha do ADM[\s\S]*?changePw/, 'aba Senha com trocar senha');
+    const viewConfigBody = adminJs.match(/function viewConfig\(\)\{([\s\S]*?)\n\}/)[1];
+    assert.match(viewConfigBody, /Links/, 'Config mantém os Links');
+    assert.doesNotMatch(viewConfigBody, /Comissão da entrega|Trocar senha/, 'Config sem os dois cards empilhados');
     assert.match(adminHtml, /class="back" href="\/"[^>]*>← Voltar</, 'ADM: voltar pra home no topo');
     assert.match(lojaHtml, /class="back" href="\/"[^>]*>← Voltar</, 'painel da loja: voltar no topo');
     const cadastrarHtml = await pageText('/cadastrar');
@@ -1482,6 +1801,10 @@ const mpMock = http.createServer((req, res) => {
     const clienteCss = await pageText('/cliente.css');
     assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
     assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
+    assert.match(clienteCss, /\.pay\{display:grid;grid-template-columns:1fr 1fr 1fr/, 'Pix/cartão/dinheiro lado a lado');
+    assert.match(homeHtml, /Pix, cartão ou dinheiro/, 'home anuncia dinheiro na entrega');
+    assert.match(cadastrarHtml, /dinheiro na entrega/, 'cadastro explica o dinheiro');
+    assert.match(cadastrarHtml, /acumulada e desconta sozinha/, 'cadastro explica o acumulado');
     assert.match(adminJs, /onclick="tab\('lojas'\)"[^>]*>← Lojas</, 'ADM: setinha volta pra aba Lojas');
     assert.match(adminJs, /showCreate=false;viewLojas\(\)"[^>]*>← Voltar</, 'ADM: cadastrar loja volta pra lista');
     assert.match(clientJs, /onclick="back\(\)"[^>]*>← Lojas</, 'cliente: cardápio volta pra lista');
@@ -1489,6 +1812,6 @@ const mpMock = http.createServer((req, res) => {
     assert.match(clientJs, /onclick="backToMenu\(\)"[^>]*>← Cardápio</, 'cliente: setinha no topo do checkout');
     assert.match(lojaJs, /← Voltar</, 'painel da loja: editar preço com voltar');
 
-    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
+    console.log('OK — todos os testes passaram (Pix/cartão/dinheiro com comissão acumulada descontando no próximo split, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
