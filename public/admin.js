@@ -19,7 +19,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   stores=await api('/api/admin/stores');tab(currentTab);}
 const backBtn=()=>`<button class="back" onclick="tab('lojas')" aria-label="Voltar para Lojas">← Lojas</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,taxa:viewTaxa,senha:viewSenha,config:viewConfig}[t])().catch(e=>toastError(e));}
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -293,7 +293,7 @@ async function deleteAd(id,title){if(!confirm('Apagar o anúncio '+title+'?'))re
 async function viewEntregadores(){
   const d=await api('/api/admin/couriers');
   $('view').innerHTML=`${backBtn()}<h2>🛵 Entrega Coruripe Food</h2>
-    <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda na aba % Taxa), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
+    <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda no ⚙️ Config), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
     ${d.couriers.length?d.couriers.map(c=>`<div class="card">
       <h3>${c.photo?`<img src="${esc(c.photo)}" alt="" style="width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:-12px"> `:'🛵 '}${esc(c.name)}${c.online?'<span class="badge">🟢 ONLINE</span>':'<span class="badge">offline</span>'}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
       <p class="muted">WhatsApp: ${esc(c.whatsapp)} • Pix: ${esc(c.pixKey||'—')}<br>
@@ -311,21 +311,17 @@ async function courierPayoutAll(id,name,pending){
     toast('Repasse marcado: '+brl(d.paid)+' em '+d.deliveries+' corrida(s).');viewEntregadores();}catch(e){toastError(e);}
 }
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
-async function viewTaxa(){
+async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
-  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🛵 Comissão da entrega</h3>
-    <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador. Vale pros próximos pedidos.</p>
-    <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
-    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>`;
-}
-function viewSenha(){
   $('view').innerHTML=`${backBtn()}<div class="card"><h3>🔑 Trocar senha do ADM</h3>
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
-    <button class="btn" onclick="changePw()">Trocar</button></div>`;
-}
-function viewConfig(){
-  $('view').innerHTML=`${backBtn()}<div class="card"><h3>Links</h3><p class="muted">
+    <button class="btn" onclick="changePw()">Trocar</button></div>
+  <div class="card"><h3>🛵 Comissão da entrega</h3>
+    <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador. Vale pros próximos pedidos.</p>
+    <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
+    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>
+  <div class="card"><h3>Links</h3><p class="muted">
     Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entrega Coruripe Food: <a href="/entregador">/entregador</a><br>
     Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
 }
