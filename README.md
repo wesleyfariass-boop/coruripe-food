@@ -258,7 +258,10 @@ validar com um pedido pequeno real antes de divulgar.
   "Anúncio"; tocar abre a loja ou o link. Sem anúncio ativo, nada
   aparece (sem espaço vazio). Só anúncio dele — sem rede externa
   (AdSense etc.). Trocar o anúncio vendido é editar foto/título/destino
-  no ADM.
+  no ADM. Abaixo do carrossel fica sempre o convite **📣 Anuncie aqui —
+  Quer anunciar sua loja?**, com botão que abre o WhatsApp do Wesley
+  (82 99111-6249) com a mensagem pronta "Quero anunciar no Coruripe
+  Food" — aparece mesmo sem anúncio ativo, pra loja contratar o espaço.
 - **Avaliação e ranking**: depois do pedido **entregue**, o cliente avalia
   a loja de 1 a 5 estrelas (+ comentário opcional) na tela de acompanhar
   o pedido, sem conta, **uma avaliação por pedido** (servidor valida).
