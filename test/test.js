@@ -1294,6 +1294,15 @@ const mpMock = http.createServer((req, res) => {
     assert.strictEqual(contextoAdm.__adm.adminEditable({ id: 'x', mustChangePassword: false }), false, 'fallback: reivindicada');
     await contextoAdm.__adm.viewLojas();
     assert.match(elementos.view.innerHTML, /ITALIANBOX/, 'aba Lojas renderiza a ITALIANBOX');
+    // loja aguardando aprovação aparece uma vez só, na seção dela; a lista
+    // Lojas mostra só aprovadas/ativas, com contador refletindo isso.
+    assert.strictEqual((elementos.view.innerHTML.match(/🍝 ITALIANBOX/g) || []).length, 1,
+      'loja pendente não duplica no ADM (um card só)');
+    assert.match(elementos.view.innerHTML, /Aguardando aprovação \(1\)/, 'contador de pendentes');
+    assert.match(elementos.view.innerHTML, /Lojas \(2\)/, 'contador só das aprovadas (SENSHI + outra)');
+    assert.ok(elementos.view.innerHTML.indexOf('ITALIANBOX') < elementos.view.innerHTML.indexOf('Lojas (2)'),
+      'pendente fica na seção Aguardando aprovação, antes da lista');
+    assert.match(elementos.view.innerHTML, /SENSHI/, 'SENSHI continua na lista');
     assert.match(elementos.view.innerHTML, /Senha temporária pro dono/, 'senha temporária no card');
     assert.match(elementos.view.innerHTML, /Salvar comissão/, 'porcentagem editável renderiza');
     assert.match(elementos.view.innerHTML, /Ver cardápio/, 'loja do outro só leitura renderiza');
@@ -1318,19 +1327,40 @@ const mpMock = http.createServer((req, res) => {
     assert.match(lojaJs, /loadRatings/, 'nota e avaliações recentes no painel');
     assert.match(comandaJs, /Cupom/, 'cupom na comanda');
     const entregadorHtml = await pageText('/entregador');
-    assert.match(entregadorHtml, /App do entregador/);
-    assert.match(entregadorHtml, /Cadastro de entregador/);
+    assert.match(entregadorHtml, /<title>Entrega Coruripe Food<\/title>/, 'título do app de entregas');
+    assert.match(entregadorHtml, /Entrega Coruripe <span>Food<\/span>/, 'cabeçalho do app de entregas');
+    assert.match(entregadorHtml, /Entrar na Entrega Coruripe Food/, 'login do app de entregas');
+    assert.match(entregadorHtml, /Cadastro na Entrega Coruripe Food/, 'cadastro do app de entregas');
+    assert.doesNotMatch(entregadorHtml, /App do entregador|Cadastro de entregador/, 'nome antigo fora da tela do entregador');
     const entregadorJs = await pageText('/entregador.js');
     assert.match(entregadorJs, /Ativar alerta sonoro/, 'alerta de oferta no entregador');
     assert.match(entregadorJs, /Aceitar corrida/);
     assert.match(entregadorJs, /Retirar pedido na loja/);
-    assert.match(adminHtml, /Entregadores/, 'aba Entregadores no ADM');
+    assert.match(adminHtml, /🛵 Entrega Coruripe Food/, 'aba Entrega Coruripe Food no ADM');
+    assert.match(adminJs, /<h2>🛵 Entrega Coruripe Food<\/h2>/, 'título da tela no ADM');
+    assert.match(adminJs, /Entrega Coruripe Food: <a href="\/entregador">\/entregador<\/a>/, 'link do app no ADM mantém a rota');
     assert.match(adminJs, /viewEntregadores/, 'lista de entregadores no ADM');
     assert.match(adminJs, /Comissão da entrega/, '% da entrega configurável no ADM');
     assert.match(lojaJs, /Chamar entregador/, 'loja chama entregador no painel');
     const css = await pageText('/styles.css');
     assert.match(css, /@media print/); assert.match(css, /80mm/);
     assert.match(css, /#comanda-print/);
+    // setinha de voltar (←) visível e consistente em todas as telas
+    assert.match(css, /\.back\{[^}]*border-radius:999px/, 'botão voltar em pílula');
+    assert.match(adminHtml, /class="back" href="\/"[^>]*>← Voltar</, 'ADM: voltar pra home no topo');
+    assert.match(lojaHtml, /class="back" href="\/"[^>]*>← Voltar</, 'painel da loja: voltar no topo');
+    const cadastrarHtml = await pageText('/cadastrar');
+    assert.match(cadastrarHtml, /class="back" href="\/"[^>]*>← Voltar</, 'cadastro: voltar no topo');
+    assert.match(entregadorHtml, /class="back" href="\/"[^>]*>← Voltar</, 'entregador: voltar no topo');
+    assert.match(entregadorHtml, /onclick="showLogin\(\)"[^>]*>← Voltar</, 'cadastro do entregador volta pro login');
+    assert.ok((adminJs.match(/backBtn\(\)/g) || []).length >= 6,
+      'ADM: cardápio e abas (pedidos/comissão/cupons/entregadores/config) voltam pra Lojas');
+    assert.match(adminJs, /onclick="tab\('lojas'\)"[^>]*>← Lojas</, 'ADM: setinha volta pra aba Lojas');
+    assert.match(adminJs, /showCreate=false;viewLojas\(\)"[^>]*>← Voltar</, 'ADM: cadastrar loja volta pra lista');
+    assert.match(clientJs, /onclick="back\(\)"[^>]*>← Lojas</, 'cliente: cardápio volta pra lista');
+    assert.match(clientJs, /function backToMenu/, 'cliente: checkout volta pro cardápio');
+    assert.match(clientJs, /onclick="backToMenu\(\)"[^>]*>← Cardápio</, 'cliente: setinha no topo do checkout');
+    assert.match(lojaJs, /← Voltar</, 'painel da loja: editar preço com voltar');
 
     console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
   } finally { server.close(); mpMock.close(); }
