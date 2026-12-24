@@ -1336,7 +1336,7 @@ const mpMock = http.createServer((req, res) => {
     assert.match(entregadorJs, /Ativar alerta sonoro/, 'alerta de oferta no entregador');
     assert.match(entregadorJs, /Aceitar corrida/);
     assert.match(entregadorJs, /Retirar pedido na loja/);
-    assert.match(adminHtml, /🛵 Entrega Coruripe Food/, 'aba Entrega Coruripe Food no ADM');
+    assert.match(adminHtml, /aria-label="Entrega Coruripe Food"><span class="ic">🛵<\/span><span class="lb">Entrega<\/span>/, 'aba curta Entrega no ADM, nome completo no aria-label');
     assert.match(adminJs, /<h2>🛵 Entrega Coruripe Food<\/h2>/, 'título da tela no ADM');
     assert.match(adminJs, /Entrega Coruripe Food: <a href="\/entregador">\/entregador<\/a>/, 'link do app no ADM mantém a rota');
     assert.match(adminJs, /viewEntregadores/, 'lista de entregadores no ADM');
@@ -1347,6 +1347,14 @@ const mpMock = http.createServer((req, res) => {
     assert.match(css, /#comanda-print/);
     // setinha de voltar (←) visível e consistente em todas as telas
     assert.match(css, /\.back\{[^}]*border-radius:999px/, 'botão voltar em pílula');
+    // abas do ADM em barra de ícones compacta: ícone + nome curtinho, sem rolar
+    assert.match(css, /\.tabs\{display:flex;gap:5px/, 'barra de abas sem rolagem');
+    assert.doesNotMatch(css, /\.tabs\{[^}]*overflow-x:auto/, 'abas do ADM não rolam mais');
+    assert.match(css, /\.tabs \.chip\{flex:1 1 0/, 'abas dividem a largura da tela');
+    assert.match(css, /\.tabs \.chip \.ic\{font-size:21px/, 'ícone da aba');
+    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['🛵','Entrega'],['⚙️','Config']])
+      assert.ok(adminHtml.includes(`<span class="ic">${ic}</span><span class="lb">${lb}</span>`), `aba ${lb} com ícone`);
+    assert.doesNotMatch(adminHtml, />Comissão do mês<\/button>|>🛵 Entrega Coruripe Food<\/button>/, 'nomes grandes fora das abas');
     assert.match(adminHtml, /class="back" href="\/"[^>]*>← Voltar</, 'ADM: voltar pra home no topo');
     assert.match(lojaHtml, /class="back" href="\/"[^>]*>← Voltar</, 'painel da loja: voltar no topo');
     const cadastrarHtml = await pageText('/cadastrar');
