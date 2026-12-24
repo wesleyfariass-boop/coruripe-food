@@ -1070,6 +1070,70 @@ const mpMock = http.createServer((req, res) => {
     r = await validate('loja-mp-teste', 'VENCEU', mpItem);
     assert.strictEqual(r.status, 400);
 
+    // ---------- anúncios do Wesley na home ----------
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body, [], 'sem anúncio ativo, home sem banner');
+    r = await call('/api/admin/ads', { method: 'POST', body: JSON.stringify({ title: 'Sem login', storeId: 'senshi' }) });
+    assert.strictEqual(r.status, 401, 'anúncio só o ADM cria');
+    for (const bad of [{ title: '', storeId: 'senshi' },
+      { title: 'Sem destino' },
+      { title: 'Loja errada', storeId: 'nao-existe' },
+      { title: 'Link ruim', link: 'javascript:alert(1)' },
+      { title: 'Foto ruim', storeId: 'senshi', image: 'data:text/html;base64,x' },
+      { title: 'Ordem ruim', storeId: 'senshi', sort: -1 }]) {
+      r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify(bad) });
+      assert.strictEqual(r.status, 400, 'anúncio inválido recusado: ' + JSON.stringify(bad));
+    }
+    // anúncio pra loja do app, ordem automática
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Combo da semana', text: 'Só hoje no SENSHI',
+      image: 'https://exemplo.com/foto.jpg', storeId: 'senshi' }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.storeId, r.body.storeName, r.body.link, r.body.active, r.body.sort],
+      ['senshi', 'SENSHI', '', true, 1], 'destino loja, ordem automática');
+    const adLojaId = r.body.id;
+    // anúncio pro WhatsApp (número solto vira wa.me), ordem manual menor = primeiro
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Chama no WhatsApp', link: '82999999999', sort: 0 }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.link, 'https://wa.me/5582999999999', 'número vira link do WhatsApp');
+    const adWhatsId = r.body.id;
+    // anúncio inativo não sai na home
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Escondido', link: 'www.exemplo.com.br', active: false }) });
+    assert.strictEqual(r.status, 201);
+    assert.strictEqual(r.body.link, 'https://www.exemplo.com.br', 'www. ganha https://');
+    const adInativoId = r.body.id;
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body.map((a) => a.title), ['Chama no WhatsApp', 'Combo da semana'],
+      'home: só ativos, em ordem (menor primeiro)');
+    // editar: trocar título/texto e o destino pra loja
+    r = await call('/api/admin/ads/' + adWhatsId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ title: 'Massa da casa', text: 'Pede aí', storeId: 'italianbox' }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.title, r.body.storeId, r.body.link],
+      ['Massa da casa', 'italianbox', ''], 'editar troca destino pra loja e limpa o link');
+    // desativar tira da home; reativar volta
+    r = await call('/api/admin/ads/' + adLojaId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ active: false }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body.map((a) => a.title), ['Massa da casa'], 'desativado some da home');
+    r = await call('/api/admin/ads/' + adLojaId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ active: true }) });
+    assert.strictEqual(r.status, 200);
+    // ADM lista todos (inclusive inativo), em ordem
+    r = await call('/api/admin/ads', { headers: adminH });
+    assert.deepStrictEqual(r.body.map((a) => a.title),
+      ['Massa da casa', 'Combo da semana', 'Escondido'], 'ADM lista em ordem, com inativo');
+    // apagar
+    for (const id of [adLojaId, adWhatsId, adInativoId]) {
+      r = await call('/api/admin/ads/' + id, { method: 'DELETE', headers: adminH });
+      assert.strictEqual(r.status, 200);
+    }
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body, [], 'apagou tudo: home sem banner de novo');
+
     // ---------- avaliação, pontuação e ranking ----------
     r = await call('/api/stores');
     const senshiPub = r.body.find((x) => x.id === 'senshi');
@@ -1395,7 +1459,7 @@ const mpMock = http.createServer((req, res) => {
     assert.doesNotMatch(css, /\.tabs\{[^}]*overflow-x:auto/, 'abas do ADM não rolam mais');
     assert.match(css, /\.tabs \.chip\{flex:1 1 0/, 'abas dividem a largura da tela');
     assert.match(css, /\.tabs \.chip \.ic\{font-size:21px/, 'ícone da aba');
-    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['🛵','Entrega'],['⚙️','Config']])
+    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['📣','Anúncios'],['🛵','Entrega'],['⚙️','Config']])
       assert.ok(adminHtml.includes(`<span class="ic">${ic}</span><span class="lb">${lb}</span>`), `aba ${lb} com ícone`);
     assert.doesNotMatch(adminHtml, />Comissão do mês<\/button>|>🛵 Entrega Coruripe Food<\/button>/, 'nomes grandes fora das abas');
     assert.match(adminHtml, /class="back" href="\/"[^>]*>← Voltar</, 'ADM: voltar pra home no topo');
@@ -1404,8 +1468,20 @@ const mpMock = http.createServer((req, res) => {
     assert.match(cadastrarHtml, /class="back" href="\/"[^>]*>← Voltar</, 'cadastro: voltar no topo');
     assert.match(entregadorHtml, /class="back" href="\/"[^>]*>← Voltar</, 'entregador: voltar no topo');
     assert.match(entregadorHtml, /onclick="showLogin\(\)"[^>]*>← Voltar</, 'cadastro do entregador volta pro login');
-    assert.ok((adminJs.match(/backBtn\(\)/g) || []).length >= 6,
-      'ADM: cardápio e abas (pedidos/comissão/cupons/entregadores/config) voltam pra Lojas');
+    assert.ok((adminJs.match(/backBtn\(\)/g) || []).length >= 7,
+      'ADM: cardápio e abas (pedidos/comissão/cupons/anúncios/entregadores/config) voltam pra Lojas');
+    // anúncios: aba no ADM, carrossel na home, sem anúncio = sem espaço
+    assert.match(adminJs, /viewAnuncios/, 'tela de anúncios no ADM');
+    assert.match(adminJs, /Publicar anúncio/, 'criar anúncio no ADM');
+    assert.match(clientJs, /renderAnuncios/, 'banner de anúncio na home');
+    assert.match(clientJs, /\/api\/ads/, 'home busca os anúncios ativos');
+    const homeHtml = await pageText('/');
+    assert.ok(homeHtml.indexOf('id="chips"') < homeHtml.indexOf('id="anuncios"')
+      && homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('Lojas em destaque'),
+      'anúncio abaixo das categorias, antes das lojas');
+    const clienteCss = await pageText('/cliente.css');
+    assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
+    assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
     assert.match(adminJs, /onclick="tab\('lojas'\)"[^>]*>← Lojas</, 'ADM: setinha volta pra aba Lojas');
     assert.match(adminJs, /showCreate=false;viewLojas\(\)"[^>]*>← Voltar</, 'ADM: cadastrar loja volta pra lista');
     assert.match(clientJs, /onclick="back\(\)"[^>]*>← Lojas</, 'cliente: cardápio volta pra lista');
