@@ -58,7 +58,7 @@ body.cliente h2{font-size:20px;font-weight:900;margin:20px 18px 12px}
 .loja-meta .tempo,.loja-meta .taxa{color:var(--mut);font-weight:600}
 
 /* cardápio / itens no tema claro */
-body.cliente .back{color:var(--vermelho);font-weight:800;padding:18px 18px 0}
+body.cliente .back{background:#fff;border:1.5px solid #eee;color:var(--vermelho);font-weight:800;padding:10px 16px;box-shadow:0 4px 12px rgba(0,0,0,.06)}
 body.cliente #menu header{padding:10px 18px 4px}
 body.cliente #menu .logo{color:var(--ink)}
 body.cliente #menu .sub{color:var(--mut)}

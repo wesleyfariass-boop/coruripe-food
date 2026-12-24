@@ -17,6 +17,7 @@ async function login(){try{const d=await api('/api/admin/login',{method:'POST',b
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
   stores=await api('/api/admin/stores');tab(currentTab);}
+const backBtn=()=>`<button class="back" onclick="tab('lojas')" aria-label="Voltar para Lojas">← Lojas</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
@@ -25,6 +26,7 @@ const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassw
 async function viewLojas(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
+  const active=stores.filter(s=>!s.pendingOwner);
   const card=(s,sec='')=>`<div class="card">
       <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • ${s.ratingCount>0?'★ '+String(s.rating).replace('.',',')+' ('+s.ratingCount+' avaliações)':'sem avaliações ainda'}${s.topRated?' • ⭐ mais bem avaliada':''} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
@@ -49,7 +51,7 @@ async function viewLojas(){
       </div><div id="edit-${sec}${s.id}"></div></div>`;
   $('view').innerHTML=`
     <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
-    ${showCreate?`<div class="card"><h3>Cadastrar loja nova</h3>
+    ${showCreate?`<div class="card"><button class="back" onclick="showCreate=false;viewLojas()" aria-label="Voltar para a lista de lojas">← Voltar</button><h3>Cadastrar loja nova</h3>
     <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
     <label>Categoria</label><input id="n_cat" placeholder="Pizza, Lanches, Açaí...">
     <label>Nome do dono</label><input id="n_owner" placeholder="Quem é o dono">
@@ -63,7 +65,7 @@ async function viewLojas(){
     <p class="muted">Nasce EM BREVE, aguardando o dono: você monta o cardápio e repassa a senha temporária que aparece no card da loja. Quando ele entrar em /loja e trocar a senha, só ele edita a loja dele.</p>
     <button class="btn" onclick="createStore()">Cadastrar e montar o cardápio →</button></div>`:''}
     ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(s=>card(s,'p-')).join(''):''}
-    <h2>Lojas (${stores.length})</h2>` + stores.map(card).join('');
+    <h2>Lojas (${active.length})</h2>` + active.map(card).join('');
 }
 async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
@@ -81,7 +83,7 @@ async function createStore(){
 function editStore(id){
   const s=stores.find(x=>x.id===id);
   const box=$('edit-'+id)||$('edit-p-'+id);
-  box.innerHTML=`<label>Nome</label><input id="e_name" value="${esc(s.name)}">
+  box.innerHTML=`<button class="back" onclick="this.parentElement.innerHTML=''" aria-label="Voltar sem editar">← Voltar</button><label>Nome</label><input id="e_name" value="${esc(s.name)}">
     <label>Categoria</label><input id="e_cat" value="${esc(s.category)}">
     <label>Descrição</label><input id="e_desc" value="${esc(s.description||'')}">
     <label>WhatsApp (com DDD)</label><input id="e_whats" value="${esc(s.whatsapp||'')}">
@@ -124,7 +126,7 @@ async function viewItems(storeId){
   const s=stores.find(x=>x.id===storeId);
   const items=await api('/api/admin/stores/'+storeId+'/items');
   const editable=adminEditable(s);
-  $('view').innerHTML=`<button class="back" onclick="viewLojas()">← Lojas</button>
+  $('view').innerHTML=`${backBtn()}
     <h2>Cardápio — ${esc(s.name)}</h2>
     ${editable?`<div class="card"><h3>➕ Item novo</h3>
     <label>Nome</label><input id="i_name"><label>Descrição</label><input id="i_desc">
@@ -146,7 +148,7 @@ async function createItem(storeId){
   if(!b.name||!(b.price>0))return toast('Nome e preço do item.');
   try{await api('/api/admin/stores/'+storeId+'/items',{method:'POST',body:JSON.stringify(b)});viewItems(storeId);}catch(e){toastError(e);}
 }
-function editItem(storeId,id){$('item-'+id).innerHTML=`<label>Novo preço R$</label>
+function editItem(storeId,id){$('item-'+id).innerHTML=`<button class="back" onclick="this.parentElement.innerHTML=''" aria-label="Voltar sem editar">← Voltar</button><label>Novo preço R$</label>
   <input id="p-${id}" inputmode="decimal"><button class="btn small" onclick="saveItem('${storeId}','${id}')">Salvar preço</button>`;}
 async function saveItem(storeId,id){const price=parseFloat($('p-'+id).value.replace(',','.'));
   if(!(price>0))return toast('Preço inválido.');
@@ -158,7 +160,7 @@ async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
 async function viewPedidos(){
   const orders=await api('/api/panel/orders');
   adminOrders=orders;
-  $('view').innerHTML='<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  $('view').innerHTML=backBtn()+'<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
@@ -175,7 +177,7 @@ async function viewPedidos(){
 async function viewComissao(){
   const month=new Date().toISOString().slice(0,7);
   const d=await api('/api/admin/commission?month='+month);
-  $('view').innerHTML=`<h2>Comissão de ${month}</h2>
+  $('view').innerHTML=`${backBtn()}<h2>Comissão de ${month}</h2>
     <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Já caiu</th><th>Te deve</th></tr>
     ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
       <td>${r.orders}</td><td>${brl(r.sales)}${r.discounts?`<br><span class="muted">cupons −${brl(r.discounts)}</span>`:''}</td>
@@ -189,7 +191,7 @@ async function viewCupons(){
   stores=allStores;
   const desc=c=>c.type==='percent'?c.value+'% off':brl(c.value)+' off';
   const validade=c=>c.expiresAt?'vale até '+new Date(c.expiresAt).toLocaleDateString('pt-BR'):'sem validade';
-  $('view').innerHTML=`<h2>🎟️ Cupons</h2>
+  $('view').innerHTML=`${backBtn()}<h2>🎟️ Cupons</h2>
     <p class="muted" style="margin:0 18px 12px">Cupom pra trazer pedido extra (ex.: R$5 off acima de R$50). O desconto sai dos itens (entrega fora) e tua comissão é calculada sobre o valor <b>com</b> desconto. Uso só conta em pedido pago.</p>
     <div class="card"><h3>Liberar cupom novo</h3>
     <label>Código</label><input id="cp_code" placeholder="Ex.: BEMVINDO5" autocapitalize="characters">
@@ -229,7 +231,7 @@ async function deleteCoupon(id,code){if(!confirm('Apagar o cupom '+code+'?'))ret
   try{await api('/api/admin/coupons/'+id,{method:'DELETE'});viewCupons();}catch(e){toastError(e);}}
 async function viewEntregadores(){
   const d=await api('/api/admin/couriers');
-  $('view').innerHTML=`<h2>🛵 Entregadores</h2>
+  $('view').innerHTML=`${backBtn()}<h2>🛵 Entregadores</h2>
     <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda em Config), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
     ${d.couriers.length?d.couriers.map(c=>`<div class="card">
       <h3>${c.photo?`<img src="${esc(c.photo)}" alt="" style="width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:-12px"> `:'🛵 '}${esc(c.name)}${c.online?'<span class="badge">🟢 ONLINE</span>':'<span class="badge">offline</span>'}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
@@ -250,7 +252,7 @@ async function courierPayoutAll(id,name,pending){
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
 async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
-  $('view').innerHTML=`<div class="card"><h3>Trocar senha do ADM</h3>
+  $('view').innerHTML=`${backBtn()}<div class="card"><h3>Trocar senha do ADM</h3>
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
     <button class="btn" onclick="changePw()">Trocar</button></div>

@@ -69,10 +69,13 @@ async function openStore(id) {
   renderMenu();
 }
 function back() { $('menu').style.display = 'none'; $('home').style.display = 'block'; current = null; load(); }
+function backToMenu() { closeSheet();
+  if (current) { $('home').style.display = 'none'; $('menu').style.display = 'block'; window.scrollTo(0, 0); renderMenu(); }
+  else if (cart.storeId) openStore(cart.storeId).catch((e) => toast(e.message)); }
 function cartQty(id) { return cart.items[id]?.qty || 0; }
 function renderMenu() {
   const cats = [...new Set(menuItems.map((i) => i.category))];
-  $('menu').innerHTML = `<button class="back" onclick="back()">← Lojas</button>
+  $('menu').innerHTML = `<button class="back" onclick="back()" aria-label="Voltar para as lojas">← Lojas</button>
     <header><div class="logo" style="font-size:26px">${esc(current.emoji || '')} ${esc(current.name)}${current.pendingOwner ? '<span class="badge">EM BREVE</span>' : current.isExample ? '<span class="badge">EXEMPLO</span>' : ''}</div>
     <div class="sub">${esc(current.description)} • ${esc(ratingTexto(current))}${current.topRated ? ' • ⭐ Mais bem avaliada' : ''}${current.pendingOwner ? '<br><b>Loja em implantação — pedidos em breve.</b>' : !paymentEnabled(current) ? '<br><b>Essa loja ainda não liberou pagamento no app — pedidos em breve.</b>' : current.open ? (horarioTexto(current) ? ' • ' + esc(horarioTexto(current)) : '') : ' • <b>Fechada agora</b>' + (current.opensAt && current.manualOverride !== false && current.scheduleOpen === false ? ' — abre às ' + esc(current.opensAt) : '')}</div></header>
     ${cats.map((c) => `<h2>${esc(c)}</h2>` + menuItems.filter((i) => i.category === c).map((i) => `
@@ -206,7 +209,8 @@ function openCheckout(keep) {
   const canCard = cardEnabled(store);
   if (payment === 'cartao_credito' && !canCard) payment = 'pix';
   unmountCardBrick();
-  $('sheetbox').innerHTML = `<h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
+  $('sheetbox').innerHTML = `<button class="back" onclick="backToMenu()" aria-label="Voltar para o cardápio">← Cardápio</button>
+    <h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
     ${lines.map((l) => `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
     <div class="line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
     <div class="line" id="discountline"></div>
@@ -235,7 +239,7 @@ function openCheckout(keep) {
       <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>` : ''}
     ${payment === 'cartao_credito' && canCard ? `<p class="muted" id="cardbrick-status">Abrindo pagamento seguro…</p><div id="cardbrick"></div>` : ''}
     ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
-    <button class="btn ghost" onclick="closeSheet()">Voltar</button>`;
+    <button class="btn ghost" onclick="backToMenu()">← Voltar pro cardápio</button>`;
   $('sheet').classList.add('open');
   refreshCheckoutTotals();
   if (payment === 'cartao_credito' && canCard) mountCardBrick(store, checkoutTotal(subtotal, fee).total);
@@ -275,7 +279,8 @@ async function submitOrder(cardData) {
     else if (d.card && o.paymentStatus === 'aguardando_cartao') showCardPending(o, d, txt);
     else {
       const cardOk = d.card && o.paymentStatus === 'pago';
-      $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
+      $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
+      <div style="text-align:center;padding:20px 0">
         <div style="font-size:54px">${cardOk ? '💳' : '✅'}</div><h2 style="margin:10px 0">${cardOk ? 'Cartão aprovado!' : `Pedido #${o.number} enviado!`}</h2>
         <p class="muted">${cardOk ? `Pedido #${o.number} pago no cartão (1x). ` : ''}${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
         ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
@@ -292,7 +297,8 @@ async function submitOrder(cardData) {
 }
 let pixTimer = null;
 function showPix(o, d, txt) {
-  $('sheetbox').innerHTML = `<div style="text-align:center;padding:10px 0">
+  $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
+  <div style="text-align:center;padding:10px 0">
     <h2 style="margin:10px 0">Pedido #${o.number} — paga o Pix</h2>
     <p class="muted">Total <b>${brl(o.total)}</b> pra ${esc(o.storeName)}. O código vale 30 minutos.</p>
     ${d.pix.qrCodeBase64 ? `<img alt="QR Code Pix" style="width:230px;max-width:80%;background:#fff;padding:8px;border-radius:12px" src="data:image/png;base64,${d.pix.qrCodeBase64}">` : ''}
@@ -320,7 +326,8 @@ function showPix(o, d, txt) {
   }, 5000);
 }
 function showCardPending(o, d, txt) {
-  $('sheetbox').innerHTML = `<div style="text-align:center;padding:20px 0">
+  $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
+  <div style="text-align:center;padding:20px 0">
     <div style="font-size:54px">💳</div><h2 style="margin:10px 0">Pedido #${o.number} — conferindo o cartão</h2>
     <p class="muted">Total <b>${brl(o.total)}</b> em 1x pra ${esc(o.storeName)}.</p>
     <p class="muted" id="cardstatus">⏳ Aguardando a confirmação do banco… A loja só prepara depois que aprovar.</p>
@@ -362,11 +369,12 @@ async function openTracking(orderId) {
   const render = async () => {
     let o;
     try { o = await api('/api/orders/' + id); }
-    catch (e) { $('sheetbox').innerHTML = '<p class="muted">Não consegui carregar o pedido.</p>'
+    catch (e) { $('sheetbox').innerHTML = '<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button><p class="muted">Não consegui carregar o pedido.</p>'
       + '<button class="btn ghost" onclick="closeSheet()">Fechar</button>'; stopTracking(); return; }
     const steps = ['recebido', 'aceito', 'preparando', 'saiu', 'entregue'];
     const idx = steps.indexOf(o.status);
-    $('sheetbox').innerHTML = `<h2 style="margin:0 0 6px">Pedido #${o.number} — ${esc(o.storeName)}</h2>
+    $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
+      <h2 style="margin:0 0 6px">Pedido #${o.number} — ${esc(o.storeName)}</h2>
       <p class="muted">Total ${brl(o.total)}${o.discount ? ` • 🎟️ cupom ${esc(o.couponCode)} −${brl(o.discount)}` : ''}</p>
       ${o.status === 'recusado' ? '<p><b>❌ Pedido recusado pela loja.</b></p>'
         : steps.map((st, i) => `<div class="line"><span>${i <= idx ? '✅' : '⬜'} ${ORDER_LABEL[st]}</span></div>`).join('')}

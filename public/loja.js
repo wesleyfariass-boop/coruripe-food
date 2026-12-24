@@ -278,7 +278,7 @@ async function createItem(){
     $('i_name').value=$('i_desc').value=$('i_price').value=$('i_img').value='';
     toast('Item adicionado!');loadItems();}catch(e){toast(e.message);}
 }
-function editPrice(id){$('item-'+id).innerHTML=`<label>Novo preço R$</label>
+function editPrice(id){$('item-'+id).innerHTML=`<button class="back" onclick="this.parentElement.innerHTML=''" aria-label="Voltar sem editar">← Voltar</button><label>Novo preço R$</label>
   <input id="p-${id}" inputmode="decimal"><button class="btn small" onclick="savePrice('${id}')">Salvar preço</button>`;}
 async function savePrice(id){const price=parseFloat($('p-'+id).value.replace(',','.'));
   if(!(price>0))return toast('Preço inválido.');
