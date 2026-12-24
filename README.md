@@ -16,9 +16,16 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
   funcionamento, conectar/desconectar o Mercado Pago, **alerta sonoro de
   pedido novo** e **imprimir comanda**.
+- `/entregador` — app exclusivo do entregador: cadastro (nome, WhatsApp,
+  foto opcional, chave Pix, senha), login, **online/offline**, oferta de
+  corrida com **alerta sonoro** (quem aceitar primeiro fica), etapas
+  retirar na loja → cheguei no cliente → finalizar, ganhos e histórico.
+  Na oferta ele vê loja, bairro/endereço resumido e quanto **ele** recebe
+  (líquido) — não vê itens nem valor do pedido.
 - `/admin` — ADM do dono do app, só o geral: cadastrar loja pra reivindicar,
   **aprovar/ativar**, **comissão % de cada loja**, pedidos de todas em
-  leitura, **comissão do mês**, senha temporária pra repassar, apagar loja,
+  leitura, **comissão do mês**, **🎟️ Cupons**, **🛵 Entregadores** (online
+  agora, corridas, ganhos, a receber), senha temporária pra repassar, apagar loja,
   trocar senha do ADM, **imprimir comanda**. Cardápio, dados, horário e
   senha das lojas dos outros ele **não edita** (decisão do Wesley em
   2026-12-23: só o dono da loja tem acesso, no painel `/loja` dele) — no
@@ -203,6 +210,46 @@ validar com um pedido pequeno real antes de divulgar.
    a divisão no extrato das duas contas antes de divulgar pras lojas. No
    cartão, conferir também a taxa do Mercado Pago do crédito, que sai da
    parte da loja antes da comissão.
+
+## Cupons, avaliação/ranking e entregador (2026-12-23)
+- **Cupons** (ADM → 🎟️ Cupons): o Wesley libera cupom de desconto em R$
+  fixo ou % com **pedido mínimo** (ex.: R$5 off acima de R$50), pra todas
+  as lojas ou uma específica, com validade e limite de usos opcionais;
+  ativar/desativar/apagar e ver usos. Cliente aplica no checkout e vê o
+  desconto no total antes de pagar; cupom inválido/expirado/sem mínimo dá
+  mensagem clara e não trava o pedido. O desconto sai do subtotal dos
+  itens (taxa de entrega fora, limitado ao subtotal) e a **comissão do
+  Wesley é calculada sobre o valor COM desconto** — o que o cliente
+  realmente paga pelos itens; o split Pix/cartão usa esse valor. Uso só
+  conta em pedido **pago** (tentativa recusada não conta; estorno devolve).
+  Comanda, painel e comissão do mês mostram cupom/desconto e o valor real.
+- **Avaliação e ranking**: depois do pedido **entregue**, o cliente avalia
+  a loja de 1 a 5 estrelas (+ comentário opcional) na tela de acompanhar
+  o pedido, sem conta, **uma avaliação por pedido** (servidor valida).
+  Card e cardápio mostram a **nota média real** e a quantidade; sem
+  avaliação aparece "Novo no app", sem nota inventada (o 4.9 fixo do
+  SENSHI saiu). Home: **SENSHI em destaque no topo** e o resto em ordem
+  de ranking — melhor nota primeiro (mínimo de 3 avaliações pra nota
+  confiável; depois as com poucas avaliações; sem avaliação por último).
+  A primeira do ranking com avaliações suficientes ganha o selo
+  "⭐ Mais bem avaliada". Painel da loja vê a própria nota e avaliações
+  recentes; ADM vê a nota de todas no card da loja.
+- **Comissão da entrega**: a taxa de entrega se divide entre o Wesley e o
+  entregador. Percentual do Wesley **configurável no ADM → Config**
+  (padrão **20%**; ex.: taxa de R$7 → R$1,40 pra ele e **R$5,60 pro
+  entregador**). No split, a comissão total dele = comissão dos itens +
+  comissão da entrega (`application_fee`). Vale pros próximos pedidos
+  (cada pedido guarda o % da época), inclusive SENSHI (itens 0%, entrega
+  divide igual). Comissão do mês mostra a parte da entrega separada.
+- **Entregador**: loja chama no painel pra pedido **pago** e
+  aceito/preparando; oferta vai pros online e quem aceitar primeiro fica
+  (trava no servidor). Etapas sincronizam o pedido (coletada = saiu,
+  entregue libera a avaliação). **Limitação do split**: o Mercado Pago
+  divide 1:1 (loja + marketplace), então a parte do entregador fica na
+  conta da loja e é repassada pra ele **via Pix na chave dele** — o app
+  registra quanto cada entregador tem a receber, a loja marca "já fiz o
+  Pix" no pedido ou o Wesley marca o repasse em lote no ADM. Sem
+  transferência automática inventada.
 
 ## Limites do MVP
 - Estado inteiro num documento JSON no Postgres (`cf_state`): ótimo pra cidade
