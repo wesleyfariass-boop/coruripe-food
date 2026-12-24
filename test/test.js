@@ -927,6 +927,47 @@ const mpMock = http.createServer((req, res) => {
     assert.match(adminJs, /Ver cardápio/);
     assert.doesNotMatch(adminJs, /Nova senha da loja/, 'ADM não troca senha de loja');
     assert.doesNotMatch(adminJs, /n_pw|e_pw/, 'sem campo de senha de loja no ADM');
+    assert.doesNotMatch(adminJs, /toast\(e\.message\)/, 'ADM nunca mostra erro técnico cru');
+    // regressão 2026-12-23: adminEditable chamava a si mesma e a aba Lojas
+    // estourava "Maximum call stack size exceeded" ao renderizar os cards.
+    const vm = require('vm');
+    const elementos = { toast: { style: {}, textContent: '' }, view: { innerHTML: '' } };
+    const lojasAdm = [
+      { id: 'senshi', name: 'SENSHI', emoji: '🍣', category: 'Japonesa', commissionPct: 0,
+        pendingOwner: false, open: false, whatsapp: '5582991116249', mpConnected: true,
+        paymentEnabled: true, adminEditable: true, mustChangePassword: false },
+      { id: 'italianbox', name: 'ITALIANBOX', emoji: '🍝', category: 'Massas', commissionPct: 10,
+        pendingOwner: true, open: false, whatsapp: '', mpConnected: false, paymentEnabled: false,
+        adminEditable: true, mustChangePassword: true, claimPassword: 'loja-teste',
+        address: 'Lagoa do Pau, Coruripe - AL', opensAt: '11:00', closesAt: '22:00' },
+      { id: 'outra', name: 'Outra Loja', category: 'Lanches', commissionPct: 10,
+        pendingOwner: false, open: true, whatsapp: '5582999999999', mpConnected: true,
+        paymentEnabled: true, adminEditable: false, mustChangePassword: false }];
+    const contextoAdm = {
+      document: { getElementById: (id) => elementos[id] || (elementos[id] = { style: {} }),
+        querySelectorAll: () => [] },
+      localStorage: { getItem: () => '', setItem: () => {}, removeItem: () => {} },
+      window: { addEventListener: () => {} },
+      fetch: async () => ({ ok: true, json: async () => lojasAdm }),
+      setTimeout, console, printComanda: () => {} };
+    vm.createContext(contextoAdm);
+    vm.runInContext(adminJs + '\n;globalThis.__adm = { adminEditable, viewLojas, toastError };', contextoAdm);
+    assert.strictEqual(contextoAdm.__adm.adminEditable(lojasAdm[0]), true, 'SENSHI editável sem recursão');
+    assert.strictEqual(contextoAdm.__adm.adminEditable(lojasAdm[1]), true, 'ITALIANBOX não reivindicada editável');
+    assert.strictEqual(contextoAdm.__adm.adminEditable(lojasAdm[2]), false, 'loja reivindicada só leitura no ADM');
+    assert.strictEqual(contextoAdm.__adm.adminEditable({ id: 'senshi' }), true, 'fallback backend antigo: SENSHI');
+    assert.strictEqual(contextoAdm.__adm.adminEditable({ id: 'x', mustChangePassword: true }), true, 'fallback: não reivindicada');
+    assert.strictEqual(contextoAdm.__adm.adminEditable({ id: 'x', mustChangePassword: false }), false, 'fallback: reivindicada');
+    await contextoAdm.__adm.viewLojas();
+    assert.match(elementos.view.innerHTML, /ITALIANBOX/, 'aba Lojas renderiza a ITALIANBOX');
+    assert.match(elementos.view.innerHTML, /Senha temporária pro dono/, 'senha temporária no card');
+    assert.match(elementos.view.innerHTML, /Salvar comissão/, 'porcentagem editável renderiza');
+    assert.match(elementos.view.innerHTML, /Ver cardápio/, 'loja do outro só leitura renderiza');
+    contextoAdm.__adm.toastError(new RangeError('Maximum call stack size exceeded'));
+    assert.strictEqual(elementos.toast.textContent, 'Deu um erro aqui. Tenta de novo.',
+      'erro técnico vira português simples');
+    contextoAdm.__adm.toastError(new Error('senha incorreta'));
+    assert.strictEqual(elementos.toast.textContent, 'senha incorreta', 'erro do servidor em português continua');
     assert.match(lojaJs, /Primeiro acesso: troca sua senha/);
     assert.match(lojaJs, /\/api\/panel\/store\/password/);
     const css = await pageText('/styles.css');
