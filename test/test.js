@@ -1930,6 +1930,23 @@ const mpMock = http.createServer((req, res) => {
     assert.match(clientJs, /function backToMenu/, 'cliente: checkout volta pro cardápio');
     assert.match(clientJs, /onclick="backToMenu\(\)"[^>]*>← Cardápio</, 'cliente: setinha no topo do checkout');
     assert.match(lojaJs, /← Voltar</, 'painel da loja: editar preço com voltar');
+    // ícone verde vivo (C em cima, Food embaixo): favicon, tela inicial e manifest
+    for (const html of [homeHtml, adminHtml, lojaHtml, cadastrarHtml, entregadorHtml]) {
+      assert.match(html, /rel="icon" href="\/favicon\.ico\?v=3"/, 'favicon em todas as telas');
+      assert.match(html, /rel="apple-touch-icon" href="\/images\/icone-coruripe-180\.png\?v=3"/,
+        'ícone da tela inicial novo em todas as telas');
+    }
+    const manifestJson = JSON.parse(await pageText('/manifest.json'));
+    assert.strictEqual(manifestJson.theme_color, '#08cb49', 'manifest no verde vivo do ícone');
+    assert.strictEqual(manifestJson.background_color, '#08cb49', 'fundo do manifest no verde vivo do ícone');
+    assert.ok(manifestJson.icons.some((i) => i.sizes === '512x512' && i.purpose === 'any'),
+      'manifest com ícone 512');
+    assert.ok(manifestJson.icons.some((i) => i.purpose === 'maskable'),
+      'manifest com ícone maskable (recorte redondo não corta o nome)');
+    for (const p of ['/favicon.ico', '/images/icone-coruripe.png', '/images/icone-coruripe-192.png',
+      '/images/icone-coruripe-180.png', '/images/icone-coruripe-maskable.png'])
+      await pageText(p); // 200 em todos os tamanhos do ícone
+    assert.match(clientJs, /icone-coruripe-180\.png\?v=3/, 'aviso de instalar usa o ícone novo');
 
     console.log('OK — todos os testes passaram (Pix/cartão/dinheiro com comissão acumulada descontando no próximo split, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono, cupons, avaliação e ranking, comissão da entrega e entregador).');
   } finally { server.close(); mpMock.close(); }
