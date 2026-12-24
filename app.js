@@ -205,7 +205,8 @@ function seedState() {
   const italian = italianBoxStoreAndItems();
   return {
     settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2,
-      deliveryCommissionPct: 20 }, // % da taxa de entrega pro Wesley (resto é do entregador)
+      deliveryCommissionPct: 20, // % da taxa de entrega pro Wesley (resto é do entregador)
+      adPriceHour: 5, adPriceDay: 30 }, // preço do anúncio na home (Wesley muda no ADM)
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
@@ -273,6 +274,10 @@ async function initDb() {
       if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
       if (state.settings.deliveryCommissionPct === undefined) {
         state.settings.deliveryCommissionPct = 20; dirty = true; }
+      if (state.settings.adPriceHour === undefined) {
+        state.settings.adPriceHour = 5; dirty = true; }
+      if (state.settings.adPriceDay === undefined) {
+        state.settings.adPriceDay = 30; dirty = true; }
       dirty = migrateShowcaseStores(state) || dirty;
       dirty = migrateItalianBox(state) || dirty;
       // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
@@ -619,7 +624,18 @@ async function mpRefreshOrder(order) {
    Só anúncio dele, criado no ADM: foto (link da imagem), título, texto
    curto e destino — uma loja do app OU um link (WhatsApp/site). Sem
    rede externa (AdSense etc.). Na home aparece em carrossel abaixo das
-   categorias; sem anúncio ativo, nada aparece. */
+   categorias; sem anúncio ativo, nada aparece. Preço aprovado pelo
+   Wesley (2026-12-23): R$5 por hora e R$30 por dia, editável no ADM
+   (aba Anúncios); a home mostra o valor atual no card "Anuncie aqui"
+   e o botão abre o WhatsApp dele com o plano escolhido. Anúncio pode
+   ter duração (horas ou dias) e sai do ar sozinho quando vencer. */
+const adPrices = () => {
+  const h = Number(state.settings && state.settings.adPriceHour);
+  const d = Number(state.settings && state.settings.adPriceDay);
+  return { hour: Number.isFinite(h) && h >= 0 ? money(h) : 5,
+    day: Number.isFinite(d) && d >= 0 ? money(d) : 30 };
+};
+const adExpired = (a) => !!(a && a.expiresAt && Date.parse(a.expiresAt) <= Date.now());
 const sortAds = (list) => [...list].sort((a, b) =>
   ((a.sort ?? 999) - (b.sort ?? 999))
   || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
@@ -660,19 +676,54 @@ function parseAd(b, current) {
   let sort = b.sort !== undefined ? b.sort : base.sort;
   sort = (sort === null || sort === '' || sort === undefined) ? null : parseInt(sort, 10);
   if (sort !== null && !(sort >= 0 && sort <= 999)) return { error: 'ordem do anúncio inválida (0 a 999, menor aparece primeiro)' };
-  return { title, text, image, link, storeId, sort };
+  /* Duração opcional (horas ou dias): vira expiresAt e o anúncio sai
+     do ar sozinho ao vencer. Editar sem mudar a duração mantém o
+     vencimento original (não renova sem querer); mudar a duração
+     conta de agora; limpar a duração deixa sem prazo. expiresAt
+     direto (só ADM) também vale, pra ajustar um vencimento na mão. */
+  let durationValue = base.durationValue ?? null;
+  let durationUnit = base.durationUnit || '';
+  let expiresAt = base.expiresAt || null;
+  if (b.expiresAt !== undefined) {
+    if (!b.expiresAt) { durationValue = null; durationUnit = ''; expiresAt = null; }
+    else {
+      const t = Date.parse(b.expiresAt);
+      if (!Number.isFinite(t)) return { error: 'data de vencimento do anúncio inválida' };
+      expiresAt = new Date(t).toISOString();
+    }
+  } else if (b.durationValue !== undefined || b.durationUnit !== undefined) {
+    const unit = String(b.durationUnit !== undefined ? (b.durationUnit || '') : durationUnit);
+    const raw = b.durationValue !== undefined ? b.durationValue : durationValue;
+    const value = (raw === null || raw === '' || raw === undefined) ? null : Number(raw);
+    if (!unit && value === null) { durationValue = null; durationUnit = ''; expiresAt = null; }
+    else {
+      if (!['horas', 'dias'].includes(unit))
+        return { error: 'duração do anúncio inválida (escolhe horas ou dias)' };
+      if (!Number.isFinite(value) || value <= 0 || value > (unit === 'horas' ? 24 * 365 : 365))
+        return { error: 'duração do anúncio inválida (quantidade maior que zero)' };
+      if (!(value === durationValue && unit === durationUnit && expiresAt))
+        expiresAt = new Date(Date.now() + value * (unit === 'horas' ? 3600e3 : 86400e3)).toISOString();
+      durationValue = value; durationUnit = unit;
+    }
+  }
+  return { title, text, image, link, storeId, sort, durationValue, durationUnit, expiresAt };
 }
 const publicAd = (a) => ({ id: a.id, title: a.title, text: a.text || '',
   image: a.image || '', link: a.link || '', storeId: a.storeId || null,
   sort: a.sort ?? null, active: !!a.active,
+  durationValue: a.durationValue ?? null, durationUnit: a.durationUnit || '',
+  expiresAt: a.expiresAt || null, expired: adExpired(a),
   storeName: a.storeId ? ((findStore(a.storeId) || {}).name || a.storeId) : '' });
 
 // ---------- público ----------
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'coruripe-food', db: pool ? 'postgres' : 'memoria' }));
 app.get('/api/bairros', (req, res) => res.json(BAIRROS));
-/* Anúncios ativos da home, em ordem; anúncio de loja apagada não sai. */
+/* Anúncios ativos da home, em ordem; anúncio de loja apagada ou
+   vencido (duração acabou) não sai — sai do ar sozinho. */
 app.get('/api/ads', (req, res) => res.json(sortAds((state.ads || [])
-  .filter((a) => a.active && (!a.storeId || findStore(a.storeId)))).map(publicAd)));
+  .filter((a) => a.active && !adExpired(a) && (!a.storeId || findStore(a.storeId)))).map(publicAd)));
+/* Preço atual do anúncio pro card "Anuncie aqui" da home. */
+app.get('/api/ads/prices', (req, res) => res.json(adPrices()));
 app.get('/api/stores', (req, res) => res.json(
   rankStores(state.stores).map((x) => publicStore(x.store, false, x))));
 
@@ -1762,16 +1813,29 @@ app.get('/api/admin/commission', needAdmin, (req, res) => {
       + r.deliveryCommissionAccumulated + r.deliveryCommissionDue, 0)) });
 });
 /* Config geral do app no ADM: % da taxa de entrega que é do Wesley
-   (padrão 20%; o resto é do entregador, líquido na oferta). */
-app.get('/api/admin/settings', needAdmin, (req, res) =>
-  res.json({ deliveryCommissionPct: deliveryCommissionPct() }));
+   (padrão 20%; o resto é do entregador, líquido na oferta) e preço do
+   anúncio na home (padrão R$5/hora e R$30/dia, muda na aba Anúncios).
+   PATCH aceita qualquer um dos campos, sozinho ou junto. */
+const publicSettings = () => ({ deliveryCommissionPct: deliveryCommissionPct(),
+  adPriceHour: adPrices().hour, adPriceDay: adPrices().day });
+app.get('/api/admin/settings', needAdmin, (req, res) => res.json(publicSettings()));
 app.patch('/api/admin/settings', needAdmin, async (req, res) => {
-  const v = Number((req.body || {}).deliveryCommissionPct);
-  if (!Number.isFinite(v) || v < 0 || v > 90)
-    return res.status(400).json({ error: 'porcentagem da entrega inválida (0 a 90%)' });
-  state.settings.deliveryCommissionPct = money(v);
+  const b = req.body || {};
+  if (b.deliveryCommissionPct !== undefined) {
+    const v = Number(b.deliveryCommissionPct);
+    if (!Number.isFinite(v) || v < 0 || v > 90)
+      return res.status(400).json({ error: 'porcentagem da entrega inválida (0 a 90%)' });
+    state.settings.deliveryCommissionPct = money(v);
+  }
+  for (const [field, label] of [['adPriceHour', 'por hora'], ['adPriceDay', 'por dia']]) {
+    if (b[field] === undefined) continue;
+    const v = Number(b[field]);
+    if (!Number.isFinite(v) || v < 0 || v > 100000)
+      return res.status(400).json({ error: `preço do anúncio ${label} inválido` });
+    state.settings[field] = money(v);
+  }
   await save();
-  res.json({ deliveryCommissionPct: deliveryCommissionPct() });
+  res.json(publicSettings());
 });
 /* Entregadores no ADM: lista, online agora, corridas, ganhos e a
    receber; marcar repasse pago (baixa tudo que está pendente dele). */
