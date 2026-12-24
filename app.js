@@ -15,8 +15,10 @@
  *   TOKEN_SECRET    Segredo dos tokens de login.
  *   MP_CLIENT_ID / MP_CLIENT_SECRET / MP_WEBHOOK_SECRET
  *                   App marketplace no Mercado Pago Developers (split 1:1).
- *                   Pagamento é SÓ Pix/cartão no app: sem Mercado Pago
- *                   configurado/conectado, a loja não recebe pedido.
+ *                   Pagamento no Pix/cartão no app ou dinheiro na
+ *                   entrega. Sem Mercado Pago configurado/conectado, a
+ *                   loja não recebe pedido em método nenhum: a comissão
+ *                   do dinheiro acumula e desconta no próximo split.
  *   MP_PUBLIC_KEY   Public Key de produção da aplicação: o Brick tokeniza
  *                   o cartão no navegador do cliente. Sem ela, cartão de
  *                   crédito no app fica desativado (Pix não muda).
@@ -314,9 +316,10 @@ const needStoreOrAdmin = (req, res, next) => {
 /* ownerName (nome do dono, do cadastro público) só aparece pro ADM.
    open sai CALCULADO (horário + botão manual); scheduleOpen diz se o
    horário sozinho estaria aberto (null = sem horário definido). */
-/* Pagamento só no app (Pix/cartão com split): loja sem Mercado Pago
-   conectado NÃO recebe pedido — comissão nunca depende de cobrar depois.
-   Pedidos antigos em dinheiro/cartão na entrega continuam no histórico. */
+/* Pagamento no app (Pix/cartão com split) ou dinheiro na entrega: loja
+   sem Mercado Pago conectado NÃO recebe pedido em método nenhum, porque
+   é o split do próximo Pix/cartão que desconta a comissão acumulada do
+   dinheiro. Cartão na entrega continua fora. */
 const storePaymentEnabled = (s) => !!(s && s.mp && s.mp.accessToken && mp.configured());
 /* Quem edita o conteúdo de uma loja: SÓ o dono dela, no painel /loja.
    O ADM do Wesley é o geral do app (aprovar loja, comissão %, pedidos em
@@ -345,6 +348,116 @@ const deliveryCommissionPct = () => {
   const v = Number(state.settings && state.settings.deliveryCommissionPct);
   return Number.isFinite(v) ? Math.max(0, Math.min(90, v)) : 20;
 };
+/* ---------- dinheiro: comissão acumulada desconta no próximo split ----------
+   Ideia do Wesley (2026-12-23): venda em dinheiro, a comissão dele
+   (itens + parte da entrega) fica ACUMULADA como saldo da loja; na
+   próxima venda Pix/cartão da mesma loja, o application_fee desconta a
+   comissão daquele pedido MAIS o acumulado, de uma vez (limitado ao
+   total do pagamento; se o acumulado for maior, desconta o que der e o
+   resto continua acumulado). O dono nunca paga depois na mão.
+   O saldo é derivado dos pedidos (sem campo solto pra dessincronizar):
+   - pedido em dinheiro (não recusado) gera comissão acumulada;
+   - pedido Pix/cartão guarda em accumulatedCommission quanto do
+     acumulado entrou no application_fee dele, com as alocações por
+     pedido em dinheiro (FIFO, separando itens/entrega);
+   - ao criar o pagamento a alocação fica RESERVADA (outro Pix pendente
+     não desconta o mesmo acumulado duas vezes), só vira DESCONTADA
+     quando o pagamento aprova; recusado/cancelado libera a reserva e
+     estorno/chargeback devolve o valor pro acumulado.
+   Pix reservado há muito tempo (expirou e ninguém pagou) libera a
+   reserva sozinho pra não travar o saldo pra sempre. */
+const orderItemCommission = (o) => money(o.commissionAmount || 0);
+const orderDeliveryCommission = (o) => money(o.deliveryCommissionAmount || 0);
+const orderOwnCommission = (o) => money(orderItemCommission(o) + orderDeliveryCommission(o));
+const isCashOrder = (o) => o.payment === 'dinheiro';
+const ACCUMULATED_RESERVATION_MS = 2 * 3600e3; // Pix expira em 30 min; 2h é folga
+function accumulatedAllocations(storeId) {
+  const list = [];
+  for (const o of state.orders || []) {
+    if (o.storeId !== storeId || !o.accumulatedCommission) continue;
+    const acc = o.accumulatedCommission;
+    if (!['reservada', 'descontada'].includes(acc.status)) continue;
+    const expiredPix = acc.status === 'reservada' && o.payment === 'pix'
+      && o.paymentStatus === 'aguardando_pix'
+      && Date.now() - new Date(o.createdAt).getTime() > ACCUMULATED_RESERVATION_MS;
+    if (expiredPix) continue;
+    for (const a of acc.allocations || [])
+      list.push({ ...a, fromOrderId: o.id, status: acc.status });
+  }
+  return list;
+}
+/* Saldo da loja: gerado pelo dinheiro, reservado em pagamento pendente,
+   já descontado em split aprovado e o que ainda falta descontar
+   (remaining; available = o que o próximo Pix/cartão pode descontar).
+   remaining negativo = crédito da loja (ex.: dinheiro recusado depois
+   de a comissão já ter sido descontada) — abate os próximos acumulados. */
+function commissionBalance(storeId) {
+  const cash = (state.orders || []).filter((o) => o.storeId === storeId
+    && isCashOrder(o) && o.status !== 'recusado');
+  const allocs = accumulatedAllocations(storeId);
+  const sum = (list, pick) => money(list.reduce((a, x) => a + pick(x), 0));
+  const generatedItem = sum(cash, orderItemCommission);
+  const generatedDelivery = sum(cash, orderDeliveryCommission);
+  const reserved = allocs.filter((a) => a.status === 'reservada');
+  const settled = allocs.filter((a) => a.status === 'descontada');
+  const reservedItem = sum(reserved, (a) => a.itemAmount || 0);
+  const reservedDelivery = sum(reserved, (a) => a.deliveryAmount || 0);
+  const settledItem = sum(settled, (a) => a.itemAmount || 0);
+  const settledDelivery = sum(settled, (a) => a.deliveryAmount || 0);
+  const remainingItem = money(generatedItem - reservedItem - settledItem);
+  const remainingDelivery = money(generatedDelivery - reservedDelivery - settledDelivery);
+  const remaining = money(remainingItem + remainingDelivery);
+  return {
+    generated: money(generatedItem + generatedDelivery),
+    reserved: money(reservedItem + reservedDelivery),
+    settled: money(settledItem + settledDelivery),
+    remaining,
+    available: Math.max(0, remaining),
+    itemAmount: Math.max(0, money(generatedItem - settledItem)), // a descontar (itens, inclui reservado)
+    deliveryAmount: Math.max(0, money(generatedDelivery - settledDelivery)), // a descontar (entrega)
+    accumulated: Math.max(0, money(generatedItem + generatedDelivery - settledItem - settledDelivery)),
+  };
+}
+/* Reserva até `limit` do acumulado disponível, FIFO pelos pedidos em
+   dinheiro mais antigos, separando itens/entrega proporcionalmente em
+   cada pedido. Retorna null se não há nada pra descontar. */
+function reserveAccumulatedCommission(storeId, limit) {
+  let left = money(Math.max(0, limit));
+  if (!(left > 0)) return null;
+  const allocs = accumulatedAllocations(storeId);
+  const usedByCash = {};
+  for (const a of allocs) {
+    const u = usedByCash[a.orderId] || { item: 0, delivery: 0 };
+    u.item = money(u.item + (a.itemAmount || 0));
+    u.delivery = money(u.delivery + (a.deliveryAmount || 0));
+    usedByCash[a.orderId] = u;
+  }
+  const allocations = [];
+  const cash = [...(state.orders || [])]
+    .filter((o) => o.storeId === storeId && isCashOrder(o) && o.status !== 'recusado')
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || a.number - b.number);
+  for (const o of cash) {
+    if (!(left > 0)) break;
+    const used = usedByCash[o.id] || { item: 0, delivery: 0 };
+    const itemLeft = money(Math.max(0, orderItemCommission(o) - used.item));
+    const deliveryLeft = money(Math.max(0, orderDeliveryCommission(o) - used.delivery));
+    const totalLeft = money(itemLeft + deliveryLeft);
+    if (!(totalLeft > 0)) continue;
+    const amount = money(Math.min(left, totalLeft));
+    let itemAmount = totalLeft > 0 ? money(amount * itemLeft / totalLeft) : 0;
+    itemAmount = Math.min(itemAmount, itemLeft, amount);
+    let deliveryAmount = money(amount - itemAmount);
+    if (deliveryAmount > deliveryLeft) { deliveryAmount = deliveryLeft; itemAmount = money(amount - deliveryAmount); }
+    allocations.push({ orderId: o.id, amount, itemAmount, deliveryAmount });
+    left = money(left - amount);
+  }
+  if (!allocations.length) return null;
+  return { status: 'reservada',
+    amount: money(allocations.reduce((a, x) => a + x.amount, 0)),
+    itemAmount: money(allocations.reduce((a, x) => a + x.itemAmount, 0)),
+    deliveryAmount: money(allocations.reduce((a, x) => a + x.deliveryAmount, 0)),
+    allocations, reservedAt: new Date().toISOString() };
+}
 const couponCodeNorm = (c) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
 function couponDiscount(coupon, subtotal) {
   const raw = coupon.type === 'percent' ? subtotal * coupon.value / 100 : coupon.value;
@@ -414,7 +527,8 @@ const publicStore = (s, admin, extra) => { const { passwordHash, mp: mpConn, own
   return { ...rest, rating: rating.avg, ratingCount: rating.count,
     topRated: !!(extra && extra.topRated), mustChangePassword: !!s.mustChangePassword,
     ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '',
-      adminEditable: adminCanEditStore(s) } : {}),
+      adminEditable: adminCanEditStore(s),
+      commissionBalance: commissionBalance(s.id) } : {}),
     open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
@@ -476,11 +590,18 @@ async function mpSellerToken(store) {
 function mpApplyPaymentStatus(order, status) {
   if (!order.mp) return;
   order.mp.status = status;
+  const acc = order.accumulatedCommission;
   if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString();
-    if (order.couponId && !order.couponCounted) { order.couponCounted = true; couponCountUse(order, 1); } }
-  else if (['rejected', 'cancelled'].includes(status)) order.paymentStatus = 'pagamento_recusado';
+    if (order.couponId && !order.couponCounted) { order.couponCounted = true; couponCountUse(order, 1); }
+    /* Só agora o acumulado do dinheiro baixa de verdade. */
+    if (acc && acc.status === 'reservada') { acc.status = 'descontada'; acc.settledAt = new Date().toISOString(); } }
+  else if (['rejected', 'cancelled'].includes(status)) { order.paymentStatus = 'pagamento_recusado';
+    if (acc && acc.status === 'reservada') { acc.status = 'liberada'; acc.releasedAt = new Date().toISOString(); } }
   else if (['refunded', 'charged_back'].includes(status)) { order.paymentStatus = 'estornado';
-    if (order.couponId && order.couponCounted) { order.couponCounted = false; couponCountUse(order, -1); } }
+    if (order.couponId && order.couponCounted) { order.couponCounted = false; couponCountUse(order, -1); }
+    /* Estorno devolve o acumulado: volta a descontar no próximo split. */
+    if (acc && ['reservada', 'descontada'].includes(acc.status)) {
+      acc.status = 'devolvida'; acc.returnedAt = new Date().toISOString(); } }
   else if (order.paymentStatus !== 'pago')
     order.paymentStatus = (order.mp.method === 'card' || order.payment === 'cartao_credito')
       ? 'aguardando_cartao' : 'aguardando_pix';
@@ -618,8 +739,8 @@ app.post('/api/orders', async (req, res) => {
       ? ' — abre às ' + store.opensAt : '') });
   if (!b.customerName || !b.whatsapp || !b.address) return res.status(400).json({ error: 'nome, WhatsApp e endereço são obrigatórios' });
   if (!(b.bairro in BAIRROS)) return res.status(400).json({ error: 'escolha o bairro: ' + Object.keys(BAIRROS).join(', ') });
-  if (!['pix', 'cartao_credito'].includes(b.payment))
-    return res.status(400).json({ error: 'pagamento só no Pix ou cartão de crédito no app — dinheiro e cartão na entrega não são aceitos' });
+  if (!['pix', 'cartao_credito', 'dinheiro'].includes(b.payment))
+    return res.status(400).json({ error: 'pagamento no Pix, cartão de crédito no app ou dinheiro na entrega — cartão na entrega não é aceito' });
   if (!Array.isArray(b.items) || !b.items.length) return res.status(400).json({ error: 'carrinho vazio' });
   const lines = [];
   for (const it of b.items) {
@@ -630,9 +751,10 @@ app.post('/api/orders', async (req, res) => {
   }
   const storeConnected = storePaymentEnabled(store);
   if (!storeConnected)
-    return res.status(400).json({ error: 'essa loja ainda não liberou pagamento no app — ela precisa conectar o Mercado Pago pra receber pedidos' });
+    return res.status(400).json({ error: 'essa loja ainda não liberou pagamento no app — ela precisa conectar o Mercado Pago pra receber pedidos, inclusive em dinheiro' });
   const useMp = b.payment === 'pix';
   const useCard = b.payment === 'cartao_credito';
+  const useCash = b.payment === 'dinheiro';
   /* Cartão no app exige também a public key do Brick. Sem ela, Pix segue. */
   if (useCard && !mp.cardConfigured())
     return res.status(400).json({ error: 'cartão de crédito no app ainda não está liberado nesta loja — paga no Pix' });
@@ -673,29 +795,50 @@ app.post('/api/orders', async (req, res) => {
   const delivPct = deliveryCommissionPct();
   const deliveryCommissionAmount = money(deliveryFee * delivPct / 100);
   const courierAmount = money(deliveryFee - deliveryCommissionAmount);
+  const total = money(itemsTotal + deliveryFee);
+  /* Troco do dinheiro: opcional; se informar, tem que cobrir o total. */
+  let changeFor = null;
+  if (useCash && b.changeFor !== undefined && b.changeFor !== null && b.changeFor !== '') {
+    changeFor = money(String(b.changeFor).replace(',', '.'));
+    if (!Number.isFinite(changeFor) || changeFor < total || changeFor > 10000)
+      return res.status(400).json({ error: 'troco inválido — informa um valor maior ou igual ao total do pedido' });
+  }
+  /* Comissão sobre o que o cliente realmente paga pelos itens (com
+     desconto), nunca maior que o total do pedido. */
+  const commissionAmount = Math.min(money(itemsTotal * store.commissionPct / 100), total);
   const order = {
     id: uid('ped'), number: ++state.orderSeq, storeId: store.id, storeName: store.name,
     customerName: String(b.customerName).slice(0, 80), whatsapp: String(b.whatsapp).replace(/\D/g, '').slice(0, 15),
     address: String(b.address).slice(0, 200), bairro: b.bairro, reference: String(b.reference || '').slice(0, 120),
-    payment: b.payment, changeFor: null, // troco era do dinheiro na entrega (pedidos antigos mantêm o deles)
+    payment: b.payment, changeFor,
     items: lines, subtotal, discount, couponId: coupon ? coupon.id : null,
     couponCode: coupon ? coupon.code : '', couponCounted: false,
-    deliveryFee, total: money(itemsTotal + deliveryFee),
-    commissionPct: store.commissionPct,
-    /* Comissão sobre o que o cliente realmente paga pelos itens (com
-       desconto), nunca maior que o total do pedido. */
-    commissionAmount: Math.min(money(itemsTotal * store.commissionPct / 100),
-      money(itemsTotal + deliveryFee)),
+    deliveryFee, total,
+    commissionPct: store.commissionPct, commissionAmount,
     deliveryCommissionPct: delivPct, deliveryCommissionAmount, courierAmount,
+    /* Dinheiro: comissão (itens + entrega) acumula pra descontar no
+       próximo Pix/cartão. Pix/cartão: accumulatedCommission guarda
+       quanto do acumulado entrou no application_fee deste pedido. */
+    cashCommissionAmount: useCash ? money(commissionAmount + deliveryCommissionAmount) : 0,
+    accumulatedCommission: null,
     delivery: null, // entregador: preenchido quando a loja chama
     status: 'recebido', createdAt: new Date().toISOString(),
-    paymentStatus: useMp ? 'aguardando_pix' : 'aguardando_cartao',
+    paymentStatus: useCash ? 'na_entrega' : useMp ? 'aguardando_pix' : 'aguardando_cartao',
   };
   state.orders.push(order);
+  if (useCash && coupon) { order.couponCounted = true; couponCountUse(order, 1); }
   if (useMp || useCard) {
     try {
       const token = await mpSellerToken(store);
-      const totalFee = money(order.commissionAmount + order.deliveryCommissionAmount);
+      const ownFee = money(order.commissionAmount + order.deliveryCommissionAmount);
+      /* Desconta as duas de uma vez: comissão deste pedido + acumulado
+         do dinheiro, limitado ao total (o resto continua acumulado).
+         Fica reservado até aprovar; recusado libera, estorno devolve. */
+      const balance = commissionBalance(store.id);
+      order.accumulatedCommission = reserveAccumulatedCommission(store.id,
+        Math.min(balance.available, Math.max(0, money(order.total - ownFee))));
+      const totalFee = money(ownFee + (order.accumulatedCommission
+        ? order.accumulatedCommission.amount : 0));
       if (useMp) {
         const pay = await mp.createPixPayment({ sellerToken: token, amount: order.total,
           applicationFee: totalFee,
@@ -734,7 +877,9 @@ app.post('/api/orders', async (req, res) => {
   }
   await save();
   res.status(201).json({ order: panelOrder(order), storeWhatsapp: store.whatsapp,
-    storePixKey: '', // sem Pix manual: pagamento só dentro do app
+    storePixKey: '', // sem Pix manual: Pix só dentro do app
+    cash: useCash ? { changeFor: order.changeFor,
+      commissionAccumulated: commissionBalance(store.id).accumulated } : null,
     pix: order.mp && order.mp.method === 'pix' ? { qrCode: order.mp.qrCode, qrCodeBase64: order.mp.qrCodeBase64,
       ticketUrl: order.mp.ticketUrl, paymentStatus: order.paymentStatus } : null,
     card: order.mp && order.mp.method === 'card' ? { status: order.mp.status,
@@ -744,6 +889,7 @@ app.get('/api/orders/:id', (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
   res.json({ id: o.id, number: o.number, storeId: o.storeId, storeName: o.storeName, status: o.status,
+    payment: o.payment, changeFor: o.changeFor || null,
     paymentStatus: o.paymentStatus || 'na_entrega', total: o.total, createdAt: o.createdAt,
     discount: o.discount || 0, couponCode: o.couponCode || '',
     rated: !!o.ratingId, canRate: o.status === 'entregue' && !o.ratingId,
@@ -870,7 +1016,16 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
     return res.status(403).json({ error: 'pedido de outra loja: no ADM é só leitura, quem mexe é o dono no painel dele' });
   if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
+  const wasRefused = o.status === 'recusado';
   o.status = req.body.status;
+  /* Dinheiro recusado pela loja não gera comissão acumulada (o saldo é
+     derivado e ignora recusado) e devolve o uso do cupom; se voltar
+     atrás, conta de novo. */
+  if (isCashOrder(o) && o.couponId) {
+    if (o.status === 'recusado' && o.couponCounted) { o.couponCounted = false; couponCountUse(o, -1); }
+    else if (wasRefused && o.status !== 'recusado' && !o.couponCounted) {
+      o.couponCounted = true; couponCountUse(o, 1); }
+  }
   await save();
   res.json(panelOrder(o));
 });
@@ -916,7 +1071,8 @@ const panelStoreId = (req) => req.auth.role === 'store' ? req.auth.storeId : (re
 app.get('/api/panel/store', needStoreOrAdmin, (req, res) => {
   const s = findStore(panelStoreId(req));
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
-  res.json({ ...publicStore(s), ownerName: s.ownerName || '' });
+  res.json({ ...publicStore(s), ownerName: s.ownerName || '',
+    commissionBalance: commissionBalance(s.id) });
 });
 app.patch('/api/panel/store', needStoreOrAdmin, async (req, res) => {
   const s = findStore(panelStoreId(req));
@@ -1031,6 +1187,7 @@ app.get('/api/panel/mp/status', needStoreOrAdmin, (req, res) => {
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   res.json({ configured: mp.configured(), connected: !!(s.mp && s.mp.accessToken),
     cardConfigured: mp.cardConfigured(),
+    commissionBalance: commissionBalance(s.id),
     connectedAt: (s.mp && s.mp.connectedAt) || null, commissionPct: s.commissionPct });
 });
 app.get('/api/panel/mp/connect', needStoreOrAdmin, (req, res) => {
@@ -1212,7 +1369,8 @@ app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) =>
   await save();
   res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
 });
-/* Loja chama entregador pra pedido pago e aceito/preparando. */
+/* Loja chama entregador pra pedido pago (Pix/cartão) ou em dinheiro
+   (paga na entrega) e aceito/preparando. */
 app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
@@ -1220,8 +1378,8 @@ app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res
     return res.status(403).json({ error: 'pedido de outra loja' });
   if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
     return res.status(403).json({ error: 'quem chama o entregador é o dono da loja, no painel dele' });
-  if (o.paymentStatus !== 'pago')
-    return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago' });
+  if (o.paymentStatus !== 'pago' && !isCashOrder(o))
+    return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago (ou em dinheiro na entrega)' });
   if (!['aceito', 'preparando'].includes(o.status))
     return res.status(400).json({ error: 'aceita o pedido primeiro, depois chama o entregador' });
   if (o.delivery && o.delivery.status !== 'cancelada')
@@ -1502,30 +1660,106 @@ app.delete('/api/admin/ads/:id', needAdmin, async (req, res) => {
   await save();
   res.json({ ok: true });
 });
-/* Comissão do mês: pedidos não recusados, comissão sobre o subtotal
-   (sem a taxa de entrega). ?month=2026-12 (padrão: mês atual). */
+/* Relatório só das comissões (?period=dia|semana|mes|ano, padrão mês;
+   ?month=2026-12 antigo continua valendo), por loja e total. Período
+   no horário de Coruripe (America/Maceio); semana = segunda a domingo.
+   - sales/discounts: vendas do período (pedidos não recusados, sem
+     pagamento recusado/estornado), já com desconto de cupom;
+   - commissionReceived/deliveryCommissionReceived: o que JÁ CAIU no
+     split dos Pix/cartão pagos do período — comissão do próprio pedido
+     MAIS o acumulado do dinheiro descontado neles;
+   - commissionAccumulated/deliveryCommissionAccumulated: comissão do
+     dinheiro vendido NO período que ainda falta descontar no próximo
+     Pix/cartão (inclui o reservado em pagamento pendente; o que já foi
+     descontado sai daqui e entra no "já caiu" do período do desconto);
+   - commissionDue/deliveryCommissionDue: só o pendente de verdade
+     (Pix/cartão aguardando pagamento, cartão na entrega antigo) — o
+     dinheiro não entra aqui, ele é o acumulado acima. */
+const localDateKey = (date) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Maceio', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(date).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+};
+function commissionPeriod(req) {
+  const valid = ['dia', 'semana', 'mes', 'ano'];
+  const monthParam = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : null;
+  const period = valid.includes(req.query.period) ? req.query.period : 'mes';
+  const today = localDateKey(new Date());
+  const [y, m, d] = (period === 'mes' && monthParam && !req.query.period
+    ? monthParam + '-01' : today).split('-').map(Number);
+  const key = (dt) => dt.toISOString().slice(0, 10);
+  const at = (yy, mm, dd) => new Date(Date.UTC(yy, mm - 1, dd, 12));
+  const br = (k) => k.slice(8, 10) + '/' + k.slice(5, 7);
+  const months = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
+    'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  if (period === 'dia') return { period, from: today, to: today, label: 'hoje, ' + br(today) };
+  if (period === 'semana') {
+    const base = at(y, m, d);
+    const monday = new Date(base.getTime() - ((base.getUTCDay() + 6) % 7) * 86400e3);
+    const sunday = new Date(monday.getTime() + 6 * 86400e3);
+    return { period, from: key(monday), to: key(sunday),
+      label: br(key(monday)) + ' a ' + br(key(sunday)) };
+  }
+  if (period === 'ano') return { period, from: `${y}-01-01`, to: `${y}-12-31`, label: String(y) };
+  const last = new Date(Date.UTC(y, m, 0, 12)).getUTCDate();
+  const mm = String(m).padStart(2, '0');
+  return { period, from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, '0')}`,
+    label: months[m - 1] + ' de ' + y };
+}
 app.get('/api/admin/commission', needAdmin, (req, res) => {
-  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month
-    : new Date().toISOString().slice(0, 7);
+  const range = commissionPeriod(req);
+  const inPeriod = (o) => {
+    const t = new Date(o.createdAt);
+    if (Number.isNaN(t.getTime())) return false;
+    const k = localDateKey(t);
+    return k >= range.from && k <= range.to;
+  };
   const rows = state.stores.map((s) => {
     const orders = state.orders.filter((o) => o.storeId === s.id
-      && o.createdAt.startsWith(month) && o.status !== 'recusado'
+      && inPeriod(o) && o.status !== 'recusado'
       && !['pagamento_recusado', 'estornado'].includes(o.paymentStatus));
     const received = orders.filter((o) => o.mp && o.paymentStatus === 'pago');
-    const due = orders.filter((o) => !(o.mp && o.paymentStatus === 'pago'));
+    const due = orders.filter((o) => !isCashOrder(o) && !(o.mp && o.paymentStatus === 'pago'));
+    const cash = orders.filter(isCashOrder);
+    const cashIds = new Set(cash.map((o) => o.id));
+    const allocs = accumulatedAllocations(s.id).filter((a) => cashIds.has(a.orderId));
+    const allocSum = (status, pick) => money(allocs
+      .filter((a) => a.status === status).reduce((acc, a) => acc + pick(a), 0));
+    const settledAcc = (pick) => money(received.reduce((a, o) => a
+      + (o.accumulatedCommission && o.accumulatedCommission.status === 'descontada'
+        ? pick(o.accumulatedCommission) : 0), 0));
+    const commissionAccumulated = Math.max(0, money(
+      cash.reduce((a, o) => a + orderItemCommission(o), 0)
+      - allocSum('descontada', (a) => a.itemAmount || 0)));
+    const deliveryCommissionAccumulated = Math.max(0, money(
+      cash.reduce((a, o) => a + orderDeliveryCommission(o), 0)
+      - allocSum('descontada', (a) => a.deliveryAmount || 0)));
     return { storeId: s.id, storeName: s.name, isExample: s.isExample, pendingOwner: !!s.pendingOwner,
       commissionPct: s.commissionPct, orders: orders.length,
       mpConnected: !!(s.mp && s.mp.accessToken),
       sales: money(orders.reduce((a, o) => a + o.subtotal - (o.discount || 0), 0)),
       discounts: money(orders.reduce((a, o) => a + (o.discount || 0), 0)),
-      commissionReceived: money(received.reduce((a, o) => a + o.commissionAmount, 0)),
+      commissionReceived: money(received.reduce((a, o) => a + o.commissionAmount, 0)
+        + settledAcc((acc) => acc.itemAmount || 0)),
+      deliveryCommissionReceived: money(received.reduce((a, o) => a + (o.deliveryCommissionAmount || 0), 0)
+        + settledAcc((acc) => acc.deliveryAmount || 0)),
+      commissionAccumulated, deliveryCommissionAccumulated,
+      accumulatedTotal: money(commissionAccumulated + deliveryCommissionAccumulated),
+      accumulatedReserved: allocSum('reservada', (a) => a.amount || 0),
       commissionDue: money(due.reduce((a, o) => a + o.commissionAmount, 0)),
-      deliveryCommissionReceived: money(received.reduce((a, o) => a + (o.deliveryCommissionAmount || 0), 0)),
       deliveryCommissionDue: money(due.reduce((a, o) => a + (o.deliveryCommissionAmount || 0), 0)) };
   });
-  res.json({ month, deliveryCommissionPct: deliveryCommissionPct(), rows,
-    totalDue: money(rows.reduce((a, r) => a + r.commissionDue + r.deliveryCommissionDue, 0)),
-    totalReceived: money(rows.reduce((a, r) => a + r.commissionReceived + r.deliveryCommissionReceived, 0)) });
+  res.json({ period: range.period, label: range.label, from: range.from, to: range.to,
+    month: range.from.slice(0, 7), deliveryCommissionPct: deliveryCommissionPct(), rows,
+    totalReceived: money(rows.reduce((a, r) => a + r.commissionReceived + r.deliveryCommissionReceived, 0)),
+    totalAccumulated: money(rows.reduce((a, r) => a + r.accumulatedTotal, 0)),
+    totalDue: money(rows.reduce((a, r) => a + r.commissionDue + r.deliveryCommissionDue
+      + r.accumulatedTotal, 0)),
+    totalItemCommission: money(rows.reduce((a, r) => a + r.commissionReceived
+      + r.commissionAccumulated + r.commissionDue, 0)),
+    totalDeliveryCommission: money(rows.reduce((a, r) => a + r.deliveryCommissionReceived
+      + r.deliveryCommissionAccumulated + r.deliveryCommissionDue, 0)) });
 });
 /* Config geral do app no ADM: % da taxa de entrega que é do Wesley
    (padrão 20%; o resto é do entregador, líquido na oferta). */
