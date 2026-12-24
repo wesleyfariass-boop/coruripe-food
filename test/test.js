@@ -1767,20 +1767,20 @@ const mpMock = http.createServer((req, res) => {
     // setinha de voltar (←) visível e consistente em todas as telas
     assert.match(css, /\.back\{[^}]*border-radius:999px/, 'botão voltar em pílula');
     // abas do ADM em barra de ícones compacta: ícone + nome curtinho, sem rolar
-    assert.match(css, /\.tabs\{display:flex;gap:3px/, 'barra de abas sem rolagem');
+    assert.match(css, /\.tabs\{display:flex;gap:4px/, 'barra de abas sem rolagem');
     assert.doesNotMatch(css, /\.tabs\{[^}]*overflow-x:auto/, 'abas do ADM não rolam mais');
     assert.match(css, /\.tabs \.chip\{flex:1 1 0/, 'abas dividem a largura da tela');
-    assert.match(css, /\.tabs \.chip \.ic\{font-size:19px/, 'ícone da aba');
-    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['📣','Anúncios'],['🛵','Entrega'],['%','Taxa'],['🔑','Senha'],['⚙️','Config']])
+    assert.match(css, /\.tabs \.chip \.ic\{font-size:21px/, 'ícone da aba em tamanho confortável');
+    for (const [ic, lb] of [['🏪','Lojas'],['🧾','Pedidos'],['💰','Comissão'],['🎟️','Cupons'],['📣','Anúncios'],['🛵','Entrega'],['⚙️','Config']])
       assert.ok(adminHtml.includes(`<span class="ic">${ic}</span><span class="lb">${lb}</span>`), `aba ${lb} com ícone`);
+    assert.doesNotMatch(adminHtml, /data-tab="taxa"|data-tab="senha"/, 'sem abas Taxa e Senha');
     assert.doesNotMatch(adminHtml, />Comissão do mês<\/button>|>🛵 Entrega Coruripe Food<\/button>/, 'nomes grandes fora das abas');
-    // comissão da entrega e trocar senha: cada um na sua aba, fora do Config
-    assert.match(adminJs, /taxa:viewTaxa,senha:viewSenha/, 'abas Taxa e Senha ligadas');
-    assert.match(adminJs, /async function viewTaxa\(\)\{[\s\S]*?Comissão da entrega[\s\S]*?saveDeliveryPct/, 'aba Taxa com a % da entrega');
-    assert.match(adminJs, /function viewSenha\(\)\{[\s\S]*?Trocar senha do ADM[\s\S]*?changePw/, 'aba Senha com trocar senha');
-    const viewConfigBody = adminJs.match(/function viewConfig\(\)\{([\s\S]*?)\n\}/)[1];
+    // comissão da entrega e trocar senha: dentro do Config, junto dos Links
+    assert.doesNotMatch(adminJs, /viewTaxa|viewSenha/, 'sem telas próprias de Taxa e Senha');
+    const viewConfigBody = adminJs.match(/async function viewConfig\(\)\{([\s\S]*?)\n\}/)[1];
+    assert.match(viewConfigBody, /Trocar senha do ADM[\s\S]*?changePw/, 'Config com trocar senha');
+    assert.match(viewConfigBody, /Comissão da entrega[\s\S]*?saveDeliveryPct/, 'Config com a % da entrega');
     assert.match(viewConfigBody, /Links/, 'Config mantém os Links');
-    assert.doesNotMatch(viewConfigBody, /Comissão da entrega|Trocar senha/, 'Config sem os dois cards empilhados');
     assert.match(adminHtml, /class="back" href="\/"[^>]*>← Voltar</, 'ADM: voltar pra home no topo');
     assert.match(lojaHtml, /class="back" href="\/"[^>]*>← Voltar</, 'painel da loja: voltar no topo');
     const cadastrarHtml = await pageText('/cadastrar');
