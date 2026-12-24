@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /loja
+Disallow: /entregador
+Disallow: /api/
+
+Sitemap: https://coruripe-food.vercel.app/sitemap.xml

@@ -5,7 +5,7 @@ body.cliente a{color:var(--vermelho)}
 
 /* topo vermelho com foto da Praia do Pontal de Coruripe (farol) ao fundo,
    sob véu vermelho pra logo/texto continuarem legíveis.
-   Foto: Tissiana Sousa, CC BY-SA 2.0, via Wikimedia Commons (recorte) */
+   Foto enviada pelo Wesley (recorte, sem a interface do print) */
 .topo{background:linear-gradient(180deg,rgba(244,0,47,.80),rgba(228,0,43,.84) 55%,rgba(184,0,34,.90)),url('/images/pontal-coruripe.jpg') center 42%/cover no-repeat,var(--vermelho2);color:#fff;padding:18px 18px 34px;border-radius:0 0 26px 26px}
 .topo-nome,.topo-addr{text-shadow:0 1px 8px rgba(0,0,0,.35)}
 .topo-linha{display:flex;align-items:center;gap:10px}
