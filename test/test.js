@@ -1899,6 +1899,24 @@ const mpMock = http.createServer((req, res) => {
       'anúncio abaixo das categorias, antes das lojas');
     const clienteCss = await pageText('/cliente.css');
     assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
+    // sem barra de pesquisa fixa no topo: a lupinha de baixo abre a busca
+    assert.match(homeHtml, /class="busca" id="buscaBox" hidden/, 'busca escondida no topo');
+    assert.match(homeHtml, /onclick="abrirBusca\(\)"[^>]*><span class="ico">🔍<\/span>Buscar/,
+      'lupinha de baixo abre a busca');
+    assert.doesNotMatch(homeHtml, /getElementById\('q'\)\.focus\(\)/, 'lupinha não foca barra fixa');
+    assert.match(clientJs, /function abrirBusca\(\)[\s\S]*?buscaBox'\)\.hidden = false[\s\S]*?'q'\)\.focus\(\)/,
+      'abrir busca mostra a barra e foca');
+    assert.match(clientJs, /function fecharBusca\(\)[\s\S]*?'q'\)\.value = ''[\s\S]*?renderStores\(\)/,
+      'fechar busca limpa o filtro');
+    assert.match(clienteCss, /\.busca\[hidden\]\{display:none\}/, 'busca escondida não ocupa espaço');
+    // topo com foto da Praia do Pontal (farol) sob véu vermelho + crédito
+    assert.match(clienteCss, /\.topo\{background:linear-gradient\(180deg,rgba\(244,0,47,\.80\)[\s\S]*?url\('\/images\/pontal-coruripe\.jpg'\)/,
+      'topo com foto do Pontal sob véu vermelho');
+    assert.match(homeHtml, /Foto do topo: Praia do Pontal de Coruripe — Tissiana Sousa, CC BY-SA 2\.0, via Wikimedia Commons/,
+      'crédito da foto do topo na home');
+    const fotoTopo = await fetch(base + '/images/pontal-coruripe.jpg');
+    assert.strictEqual(fotoTopo.status, 200, 'foto do Pontal servida');
+    assert.match(fotoTopo.headers.get('content-type') || '', /image\/jpeg/, 'foto do Pontal é jpeg');
     // convite pra contratar anúncio: sempre na home, abaixo do carrossel,
     // com preço por hora/dia e botão por plano pro WhatsApp do Wesley
     assert.match(homeHtml, /Anuncie aqui/, 'home chama pra anunciar');
