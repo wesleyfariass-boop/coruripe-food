@@ -34,7 +34,8 @@ body.cliente a{color:var(--vermelho)}
 .cat.on .circulo{border-color:var(--vermelho);box-shadow:0 6px 16px rgba(228,0,43,.25)}
 
 /* anúncios do Wesley: carrossel de arrastar abaixo das categorias,
-   com o "Anuncie aqui" como último slide (passa pro lado e aparece) */
+   com "Anuncie aqui" e "Tem loja? Cadastre" como slides depois dos
+   anúncios ativos (passa pro lado e aparecem) */
 .anuncios{display:flex;gap:12px;overflow-x:auto;padding:14px 18px 2px;scroll-snap-type:x mandatory;scrollbar-width:none}
 .anuncios::-webkit-scrollbar{display:none}
 .anuncio{position:relative;flex:0 0 100%;scroll-snap-align:start;height:150px;border:0;border-radius:20px;overflow:hidden;background:linear-gradient(120deg,#191919,#3a3a3a);color:#fff;text-align:left;text-decoration:none;cursor:pointer;padding:0;font-family:inherit;box-shadow:0 10px 24px rgba(0,0,0,.16)}
@@ -47,8 +48,9 @@ body.cliente a{color:var(--vermelho)}
 .anuncio-txt small{display:block;font-size:13.5px;opacity:.92;margin-top:3px;text-shadow:0 2px 8px rgba(0,0,0,.45)}
 
 /* convite pra contratar anúncio: slide vermelho do carrossel, do mesmo
-   tamanho do anúncio (150px), depois dos anúncios ativos */
-.banner-anuncie{display:flex;align-items:center;align-content:center;flex-wrap:wrap;gap:10px 12px;flex:0 0 100%;scroll-snap-align:start;height:150px;background:linear-gradient(120deg,#f4002f,var(--vermelho) 55%,var(--vermelho2));color:#fff;border-radius:20px;padding:14px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(228,0,43,.28);overflow:hidden}
+   tamanho do anúncio (150px), depois dos anúncios ativos; 86% pra
+   espreitar o próximo slide ("Tem loja? Cadastre") */
+.banner-anuncie{display:flex;align-items:center;align-content:center;flex-wrap:wrap;gap:10px 12px;flex:0 0 86%;scroll-snap-align:start;height:150px;background:linear-gradient(120deg,#f4002f,var(--vermelho) 55%,var(--vermelho2));color:#fff;border-radius:20px;padding:14px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(228,0,43,.28);overflow:hidden}
 .banner-anuncie .emoji{font-size:30px}
 .banner-anuncie>span:nth-child(2){flex:1 1 170px;min-width:0}
 .banner-anuncie b{font-size:17px;display:block}
@@ -56,8 +58,10 @@ body.cliente a{color:var(--vermelho)}
 .banner-anuncie .anuncie-planos{display:flex;gap:8px;flex-wrap:wrap}
 .banner-anuncie .botao{background:#fff;color:var(--vermelho);font-weight:900;font-size:13px;padding:8px 13px;border-radius:999px;flex:0 0 auto;white-space:nowrap;text-decoration:none}
 
-/* banner cadastrar loja */
-.banner-loja{display:flex;align-items:center;gap:14px;margin:16px 18px 4px;background:linear-gradient(120deg,#191919,#3a3a3a);color:#fff;border-radius:20px;padding:16px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(0,0,0,.18)}
+/* cadastrar loja: último slide do carrossel, mesmo tamanho do anúncio
+   (150px), depois do "Anuncie aqui" */
+.banner-loja{display:flex;align-items:center;gap:14px;flex:0 0 86%;scroll-snap-align:start;height:150px;background:linear-gradient(120deg,#191919,#3a3a3a);color:#fff;border-radius:20px;padding:16px 18px;text-decoration:none;box-shadow:0 10px 24px rgba(0,0,0,.18);overflow:hidden}
+.banner-loja>span:nth-child(2){flex:1;min-width:0}
 .banner-loja .emoji{font-size:34px}
 .banner-loja b{font-size:16.5px;display:block}
 .banner-loja small{opacity:.85;font-size:13px}
