@@ -102,6 +102,64 @@ function applyHours(store, parsed) {
   return changed;
 }
 
+/* Loja montada pelo Wesley a partir do cardápio público, aguardando o
+   dono terminar o cadastro (reivindicar): nasce pendingOwner/EM BREVE,
+   sem WhatsApp/Pix inventados e sem Mercado Pago — não recebe pedido.
+   O dono entra em /loja com a senha temporária (claimPassword, visível
+   SÓ no ADM pro Wesley repassar), troca a senha, completa os dados,
+   conecta o Mercado Pago dele e só então o Wesley aprova no ADM. */
+const makeClaimPassword = () => {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'; // sem letras/números confusos
+  return 'loja-' + Array.from(crypto.randomBytes(8), (b) => alphabet[b % alphabet.length]).join('');
+};
+const ITALIANBOX_ITEMS = [
+  { name: 'Monte seu Macarrão Box 500ml', price: 34.90, category: 'Massas',
+    description: 'Espaguete ou penne, molho e recheios à escolha • Box 500ml • 4 queijos +R$ 15,00' },
+  { name: 'Penne Segredo da Nonna com Almôndegas Box 500ml', price: 39.90, category: 'Massas', description: 'Box 500ml' },
+  { name: 'Espaguete à Bolonhesa Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml' },
+  { name: 'Penne 4 Queijos com Filé-Mignon Box 500ml', price: 57.00, category: 'Massas', description: 'Box 500ml' },
+  { name: 'Penne à Parisiense Box 500ml', price: 29.90, category: 'Massas', description: 'Box 500ml' },
+  { name: 'Coca-Cola 1L', price: 12.99, category: 'Bebidas', description: '' },
+  { name: 'Pepsi 1L', price: 11.99, category: 'Bebidas', description: '' },
+  { name: 'Guaraná Antarctica 1L', price: 11.99, category: 'Bebidas', description: '' },
+  { name: 'Coca-Cola Lata 350ml', price: 7.00, category: 'Bebidas', description: '' },
+];
+function italianBoxStoreAndItems() {
+  const claimPassword = makeClaimPassword();
+  /* Cardápio público (2026-12-23): dom e ter a sáb 11:00–14:30 e
+     18:00–22:00, segunda fechado. O sistema só tem um abre/fecha por
+     dia: entra 11:00–22:00 como base e o dono ajusta no painel. */
+  const store = { id: 'italianbox', name: 'ITALIANBOX', category: 'Massas', emoji: '🍝',
+    description: 'Massas italianas — Lagoa do Pau', ownerName: '', whatsapp: '', pixKey: '',
+    commissionPct: 10, deliveryTime: '', rating: null, image: '',
+    address: 'Lagoa do Pau, Coruripe - AL', instagram: '',
+    hours: 'dom e ter a sáb 11:00–14:30 e 18:00–22:00 (segunda fechado)',
+    opensAt: '11:00', closesAt: '22:00', manualOverride: null,
+    isExample: false, pendingOwner: true, open: false, sort: 2,
+    claimPassword, mustChangePassword: true, signupAt: new Date().toISOString(),
+    passwordHash: sha(claimPassword) };
+  const items = ITALIANBOX_ITEMS.map((m, i) => ({
+    id: 'italianbox_' + (i + 1), storeId: 'italianbox', name: m.name,
+    description: m.description, price: money(m.price), category: m.category,
+    image: '', available: true, sort: i + 1 }));
+  return { store, items };
+}
+/* Migração única: coloca a ITALIANBOX aguardando dono no banco já no ar,
+   sem duplicar se ela já existir e sem ressuscitar se for apagada depois
+   (a flag italianBoxVersion fica). Não mexe em SENSHI, pedidos nem lojas. */
+function migrateItalianBox(s) {
+  s.settings = s.settings || {};
+  if ((s.settings.italianBoxVersion || 0) >= 1) return false;
+  s.settings.italianBoxVersion = 1;
+  const exists = (s.stores || []).some((x) => x.id === 'italianbox' || slugify(x.name) === 'italianbox');
+  if (!exists) {
+    const { store, items } = italianBoxStoreAndItems();
+    s.stores = [...(s.stores || []), store];
+    s.items = [...(s.items || []), ...items];
+  }
+  return true;
+}
+
 // ---------- seed ----------
 function seedState() {
   let senshiMenu = [];
@@ -113,12 +171,12 @@ function seedState() {
     image: m.image ? '/images/senshi/' + path.basename(m.image) : '',
     available: m.available !== false, sort: m.sort_order || 99,
   }));
-  /* Só o SENSHI no seed (Wesley mandou tirar as 4 lojas vitrine em
-     2026-12-23). Loja nova entra pelo ADM; o mecanismo pendingOwner
-     (EM BREVE/AGUARDANDO DONO, pedidos bloqueados) continua no código
-     para quando uma loja real for cadastrada antes de o dono aceitar. */
+  /* SENSHI real no topo + ITALIANBOX aguardando o dono reivindicar
+     (cardápio público que o Wesley mandou em 2026-12-23). As 4 lojas
+     vitrine antigas continuam fora. */
+  const italian = italianBoxStoreAndItems();
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2 },
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 1 },
     stores: [
       { id: 'senshi', name: 'SENSHI', category: 'Japonesa', emoji: '🍣',
         description: 'Sushi • Combos • Temakis — Pindorama', whatsapp: '5582991116249',
@@ -126,8 +184,9 @@ function seedState() {
         image: '/images/senshi/logo-senshi.jpg', isExample: false, open: true, sort: 1,
         opensAt: null, closesAt: null, manualOverride: null,
         passwordHash: sha('senshi123') },
+      italian.store,
     ],
-    items,
+    items: [...items, ...italian.items],
     orders: [],
     orderSeq: 0,
   };
@@ -175,6 +234,7 @@ async function initDb() {
     const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
     if (rows.length) { state = rows[0].data;
       let dirty = migrateShowcaseStores(state);
+      dirty = migrateItalianBox(state) || dirty;
       // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
       if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
         state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
@@ -220,8 +280,11 @@ const needStoreOrAdmin = (req, res, next) => {
    conectado NÃO recebe pedido — comissão nunca depende de cobrar depois.
    Pedidos antigos em dinheiro/cartão na entrega continuam no histórico. */
 const storePaymentEnabled = (s) => !!(s && s.mp && s.mp.accessToken && mp.configured());
-const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, ...rest } = s;
-  return { ...rest, ...(admin ? { ownerName: ownerName || '' } : {}),
+const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, claimPassword, ...rest } = s;
+  /* claimPassword (senha temporária da loja aguardando dono) SÓ pro ADM,
+     pro Wesley repassar; some quando o dono troca a senha. */
+  return { ...rest, mustChangePassword: !!s.mustChangePassword,
+    ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '' } : {}),
     open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
@@ -566,9 +629,59 @@ app.patch('/api/panel/store/hours', needStoreOrAdmin, async (req, res) => {
 });
 
 
+/* Dados da própria loja no painel: dono completa o cadastro (nome dele,
+   WhatsApp, endereço, descrição) — inclusive loja montada pelo Wesley
+   aguardando reivindicação, que nasce sem WhatsApp inventado. */
+const panelStoreId = (req) => req.auth.role === 'store' ? req.auth.storeId : (req.query.storeId || (req.body || {}).storeId);
+app.get('/api/panel/store', needStoreOrAdmin, (req, res) => {
+  const s = findStore(panelStoreId(req));
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  res.json({ ...publicStore(s), ownerName: s.ownerName || '' });
+});
+app.patch('/api/panel/store', needStoreOrAdmin, async (req, res) => {
+  const s = findStore(panelStoreId(req));
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  if (b.whatsapp !== undefined) {
+    let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
+    if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = '55' + whatsapp;
+    if (!/^55\d{10,11}$/.test(whatsapp))
+      return res.status(400).json({ error: 'WhatsApp inválido — usa DDD + número' });
+    s.whatsapp = whatsapp;
+  }
+  if (b.ownerName !== undefined) {
+    if (String(b.ownerName).trim().length < 2)
+      return res.status(400).json({ error: 'bota seu nome (dono da loja)' });
+    s.ownerName = String(b.ownerName).trim().slice(0, 80);
+  }
+  for (const k of ['description', 'address', 'category', 'deliveryTime', 'instagram'])
+    if (b[k] !== undefined) s[k] = String(b[k]).trim().slice(0, 200);
+  await save();
+  res.json({ ...publicStore(s), ownerName: s.ownerName || '' });
+});
+/* Troca de senha pelo painel. Loja aguardando dono entra com a senha
+   temporária e é obrigada a trocar aqui (some a temporária do ADM). */
+app.post('/api/panel/store/password', needStoreOrAdmin, async (req, res) => {
+  const s = findStore(panelStoreId(req));
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const b = req.body || {};
+  if (sha(b.current || '') !== s.passwordHash)
+    return res.status(401).json({ error: 'senha atual incorreta' });
+  const next = String(b.next || '');
+  if (next.length < 6) return res.status(400).json({ error: 'nova senha com pelo menos 6 caracteres' });
+  if (sha(next) === s.passwordHash)
+    return res.status(400).json({ error: 'a nova senha precisa ser diferente da atual' });
+  const wasClaim = !!s.mustChangePassword;
+  s.passwordHash = sha(next);
+  s.mustChangePassword = false;
+  delete s.claimPassword;
+  if (wasClaim) s.claimedAt = new Date().toISOString();
+  await save();
+  res.json({ ok: true, store: { ...publicStore(s), ownerName: s.ownerName || '' } });
+});
+
 /* Cardápio pelo painel da loja: dono monta/edita só os itens dele,
    inclusive enquanto a loja aguarda aprovação. */
-const panelStoreId = (req) => req.auth.role === 'store' ? req.auth.storeId : (req.query.storeId || (req.body || {}).storeId);
 app.get('/api/panel/items', needStoreOrAdmin, (req, res) => {
   const id = panelStoreId(req);
   if (!findStore(id)) return res.status(404).json({ error: 'loja não encontrada' });
@@ -626,6 +739,8 @@ app.get('/api/panel/mp/connect', needStoreOrAdmin, (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (s.mustChangePassword)
+    return res.status(403).json({ error: 'troca a senha temporária da loja antes de conectar o Mercado Pago' });
   if (!mp.configured()) return res.status(400).json({ error: 'Mercado Pago ainda não configurado pelo dono do app' });
   res.json({ url: mp.authUrl(mpState(s.id)) });
 });
@@ -647,6 +762,9 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
   if (hours.error) return res.status(400).json({ error: hours.error });
   let id = slugify(b.name);
   if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
+  /* Loja pendente sem senha definida: gera temporária pro dono reivindicar
+     (aparece só no ADM; ele troca no primeiro acesso ao painel). */
+  const claimPassword = (!b.password && b.pendingOwner) ? makeClaimPassword() : '';
   const store = { id, name: String(b.name).slice(0, 80), category: b.category || 'Comida',
     emoji: b.emoji || '🍽️', description: b.description || '',
     whatsapp: String(b.whatsapp || '').replace(/\D/g, ''), pixKey: b.pixKey || '',
@@ -657,7 +775,8 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     isExample: !!b.isExample, pendingOwner: !!b.pendingOwner,
     open: b.pendingOwner ? false : b.open !== false,
-    sort: Number(b.sort) || 10, passwordHash: sha(b.password || 'loja123') };
+    ...(claimPassword ? { claimPassword, mustChangePassword: true } : {}),
+    sort: Number(b.sort) || 10, passwordHash: sha(b.password || claimPassword || 'loja123') };
   state.stores.push(store);
   await save();
   res.status(201).json(publicStore(store, true));
@@ -667,6 +786,15 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const b = req.body || {};
   const wasPending = !!s.pendingOwner;
+  /* Ativar só depois de o dono terminar o cadastro: senha trocada e
+     WhatsApp dele no painel (sem isso não tem como chamar nem confirmar). */
+  if (wasPending && b.pendingOwner === false) {
+    if (s.mustChangePassword)
+      return res.status(400).json({ error: 'o dono ainda não entrou com a senha temporária e trocou a senha' });
+    const whatsapp = b.whatsapp !== undefined ? String(b.whatsapp).replace(/\D/g, '') : s.whatsapp;
+    if (!whatsapp)
+      return res.status(400).json({ error: 'falta o WhatsApp do dono — ele completa no painel da loja' });
+  }
   let parsedHours = null;
   if (b.opensAt !== undefined || b.closesAt !== undefined) {
     parsedHours = parseHours({
@@ -688,7 +816,7 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
     else { s.open = !!b.open; s.manualOverride = !!b.open; } // abrir/fechar na mão
   }
   if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
-  if (b.password) s.passwordHash = sha(b.password);
+  if (b.password) { s.passwordHash = sha(b.password); s.mustChangePassword = false; delete s.claimPassword; }
   await save();
   res.json(publicStore(s, true));
 });
@@ -771,6 +899,7 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 
 app.initDb = initDb;
 app.migrateShowcaseStores = migrateShowcaseStores; // teste da migração
+app.migrateItalianBox = migrateItalianBox;
 app.storeOpenNow = storeOpenNow; // teste do horário
 app.inOpeningHours = inOpeningHours;
 app.stateForTest = () => state; // só teste local: simular pedido antigo (sem rota HTTP)
