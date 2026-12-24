@@ -7,17 +7,21 @@ let stores = [], currentTab = 'lojas', adminOrders = [];
 function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
 const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
+function toastError(e){const m=String((e&&e.message)||'');
+  const tecnica=/maximum call stack|failed to fetch|network|load failed|unexpected|syntaxerror|typeerror|rangeerror|referenceerror|json/i.test(m);
+  toast(!m||tecnica?'Deu um erro aqui. Tenta de novo.':m);}
+window.addEventListener('unhandledrejection',e=>toastError(e.reason));
 async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'erro');return d;}
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
-  token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toast(e.message);}}
+  token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
   stores=await api('/api/admin/stores');tab(currentTab);}
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toast(e.message));}
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
-const adminEditable=s=>adminEditable(s)??(s.id==='senshi'||!!s.mustChangePassword);
+const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
 async function viewLojas(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
@@ -72,7 +76,7 @@ async function createStore(){
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{const s=await api('/api/admin/stores',{method:'POST',body:JSON.stringify(b)});
     showCreate=false;toast('Loja cadastrada! Monta o cardápio dela e repassa a senha temporária do card.');
-    stores=await api('/api/admin/stores');viewItems(s.id);}catch(e){toast(e.message);}
+    stores=await api('/api/admin/stores');viewItems(s.id);}catch(e){toastError(e);}
 }
 function editStore(id){
   const s=stores.find(x=>x.id===id);
@@ -98,14 +102,14 @@ async function saveStore(id){
     opensAt:$('e_open').value||null,closesAt:$('e_close').value||null};
   if(!!b.opensAt!==!!b.closesAt)return toast('Coloca os dois horários (abre e fecha) ou deixa os dois vazios.');
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
-  try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toast(e.message);}
+  try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toastError(e);}
 }
 async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({commissionPct})});
-    toast('Comissão salva! Vale pros próximos pedidos.');viewLojas();}catch(e){toast(e.message);}}
+    toast('Comissão salva! Vale pros próximos pedidos.');viewLojas();}catch(e){toastError(e);}}
 async function activateStore(id){
   const s=stores.find(x=>x.id===id);
   const semMp=s&&!(s.paymentEnabled??s.mpConnected);
@@ -113,7 +117,7 @@ async function activateStore(id){
   if(s&&!s.whatsapp)return toast('Falta o WhatsApp do dono — ele completa no painel da loja.');
   if(!confirm('Aprovar essa loja? Confere o cardápio e a comissão de '+(s?s.commissionPct:10)+'%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
-    toast('Loja ativada!');viewLojas();}catch(e){toast(e.message);}}
+    toast('Loja ativada!');viewLojas();}catch(e){toastError(e);}}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
   await api('/api/admin/stores/'+id,{method:'DELETE'});viewLojas();}
 async function viewItems(storeId){
@@ -140,7 +144,7 @@ async function createItem(storeId){
   const b={name:$('i_name').value.trim(),description:$('i_desc').value.trim(),
     price:parseFloat($('i_price').value.replace(',','.')),category:$('i_cat').value.trim()||'Cardápio',image:$('i_img').value.trim()};
   if(!b.name||!(b.price>0))return toast('Nome e preço do item.');
-  try{await api('/api/admin/stores/'+storeId+'/items',{method:'POST',body:JSON.stringify(b)});viewItems(storeId);}catch(e){toast(e.message);}
+  try{await api('/api/admin/stores/'+storeId+'/items',{method:'POST',body:JSON.stringify(b)});viewItems(storeId);}catch(e){toastError(e);}
 }
 function editItem(storeId,id){$('item-'+id).innerHTML=`<label>Novo preço R$</label>
   <input id="p-${id}" inputmode="decimal"><button class="btn small" onclick="saveItem('${storeId}','${id}')">Salvar preço</button>`;}
@@ -186,5 +190,5 @@ function viewConfig(){
     Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
 }
 async function changePw(){try{await api('/api/admin/password',{method:'POST',
-  body:JSON.stringify({current:$('c_cur').value,next:$('c_new').value})});toast('Senha trocada!');}catch(e){toast(e.message);}}
+  body:JSON.stringify({current:$('c_cur').value,next:$('c_new').value})});toast('Senha trocada!');}catch(e){toastError(e);}}
 if(token)show().catch(()=>{localStorage.removeItem('cf_admin_token');});
