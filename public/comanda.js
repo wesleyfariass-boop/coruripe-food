@@ -34,7 +34,8 @@
     <div class="cmd-center">${esc(quando)}</div>
     ${pago ? '<div class="cmd-stamp">*** PAGO ***</div>'
       : aguardando ? '<div class="cmd-stamp cmd-wait">AGUARDANDO PAGAMENTO</div>'
-      : recusado ? '<div class="cmd-stamp cmd-wait">PAGAMENTO RECUSADO</div>' : ''}
+      : recusado ? '<div class="cmd-stamp cmd-wait">PAGAMENTO RECUSADO</div>'
+      : o.payment === 'dinheiro' ? '<div class="cmd-stamp cmd-wait">DINHEIRO NA ENTREGA</div>' : ''}
     <div class="cmd-sep"></div>
     <div><b>Cliente:</b> ${esc(o.customerName || '—')}</div>
     <div><b>WhatsApp:</b> ${esc(fone(o.whatsapp))}</div>
@@ -54,7 +55,10 @@
     <div class="cmd-line cmd-total"><span>TOTAL</span><span>${brl(o.total)}</span></div>
     <div class="cmd-sep"></div>
     <div><b>Pagamento:</b> ${esc(PAY[o.payment] || o.payment || '—')}${pago ? ' (PAGO)' : ''}</div>
-    ${o.changeFor ? `<div><b>Troco pra:</b> ${brl(o.changeFor)}</div>` : ''}
+    ${o.payment === 'dinheiro' && o.changeFor
+      ? `<div><b>Troco pra:</b> ${brl(o.changeFor)} (volta ${brl(o.changeFor - o.total)})</div>`
+      : o.payment === 'dinheiro' ? '<div><b>Troco:</b> sem troco</div>'
+      : o.changeFor ? `<div><b>Troco pra:</b> ${brl(o.changeFor)}</div>` : ''}
     <div class="cmd-foot">Obrigado pela preferência!</div>`;
   }
 

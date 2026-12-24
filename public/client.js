@@ -6,7 +6,8 @@ let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
 let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
 let payment = 'pix';
 const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
-/* dinheiro/cartao só pra rotular pedido antigo; checkout novo é Pix/cartão no app. */
+/* Checkout: Pix, cartão de crédito no app ou dinheiro na entrega (com troco).
+   cartao (na entrega) só rotula pedido antigo. */
 const PAY_LABEL = { pix: 'Pix', dinheiro: 'Dinheiro', cartao: 'Cartão na entrega', cartao_credito: 'Cartão de crédito no app' };
 /* Loja sem Mercado Pago conectado aparece, mas não recebe pedido.
    paymentEnabled vem do servidor novo; mpConnected cobre o intervalo do deploy. */
@@ -251,12 +252,15 @@ function openCheckout(keep) {
     <label>Endereço (rua, número)</label><input id="caddr" value="${esc(keep ? $('caddr').value : saved.address || '')}">
     <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
     <label>Pagamento</label>
-    <div class="pay">${[['pix','Pix'],['cartao_credito','💳 Cartão de crédito']].map(([p, l]) =>
+    <div class="pay">${[['pix','Pix'],['cartao_credito','💳 Cartão'],['dinheiro','💵 Dinheiro']].map(([p, l]) =>
       `<button class="${payment === p ? 'on' : ''}" ${p === 'cartao_credito' && !canCard ? 'disabled' : ''} onclick="setPayment('${p}')">${l}</button>`).join('')}</div>
-    ${!canCard ? '<p class="muted">Cartão de crédito no app ainda não está liberado nesta loja — paga no Pix.</p>' : ''}
+    ${!canCard ? '<p class="muted">Cartão de crédito no app ainda não está liberado nesta loja — paga no Pix ou em dinheiro.</p>' : ''}
     ${payment === 'pix' ? `<label>Seu e-mail (pra pagar o Pix no app)</label>
       <input id="cemail" type="email" value="${esc(keep ? ($('cemail')?.value || '') : saved.email || '')}" placeholder="voce@email.com">
       <p class="muted">Você paga o Pix aqui no app e a loja recebe na hora.</p>` : ''}
+    ${payment === 'dinheiro' ? `<label>Troco pra quanto? (opcional)</label>
+      <input id="cchange" inputmode="decimal" value="${esc(keep ? ($('cchange')?.value || '') : '')}" placeholder="Ex.: 50">
+      <p class="muted">Você paga <b>${brl(checkoutTotal(subtotal, fee).total)}</b> em dinheiro na entrega.</p>` : ''}
     ${payment === 'cartao_credito' && canCard ? `<p class="muted" id="cardbrick-status">Abrindo pagamento seguro…</p><div id="cardbrick"></div>` : ''}
     ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
     <button class="btn ghost" onclick="backToMenu()">← Voltar pro cardápio</button>`;
@@ -271,6 +275,7 @@ async function submitOrder(cardData) {
   const body = { storeId: cart.storeId, customerName: $('cname').value.trim(),
     whatsapp: $('cwhats').value.trim(), bairro: $('bairro').value, address: $('caddr').value.trim(),
     reference: $('cref').value.trim(), payment,
+    changeFor: payment === 'dinheiro' ? ($('cchange')?.value.trim() || '') : '',
     couponCode: appliedCoupon && appliedCoupon.storeId === cart.storeId ? appliedCoupon.code : '',
     email: (cardData && cardData.payer && cardData.payer.email) || $('cemail')?.value.trim() || '',
     items: Object.values(cart.items).map((l) => ({ id: l.id, qty: l.qty })) };
@@ -278,6 +283,13 @@ async function submitOrder(cardData) {
     if (!cardData || !cardData.token) { toast('Preenche os dados do cartão.'); throw new Error('cartão incompleto'); }
     body.card = { token: cardData.token, payment_method_id: cardData.payment_method_id,
       issuer_id: cardData.issuer_id, installments: 1, payer: cardData.payer };
+  }
+  if (payment === 'dinheiro' && body.changeFor) {
+    const { lines, subtotal } = cartTotals();
+    const total = checkoutTotal(subtotal, bairros[body.bairro] ?? 0).total;
+    const change = Number(String(body.changeFor).replace(',', '.'));
+    if (!Number.isFinite(change) || change < total)
+      return toast(`Troco tem que ser maior ou igual ao total (${brl(total)}).`);
   }
   if (!body.customerName || !body.whatsapp || !body.address) {
     toast('Preenche nome, WhatsApp e endereço.');
@@ -293,16 +305,17 @@ async function submitOrder(cardData) {
     const o = d.order;
     const txt = encodeURIComponent(`Olá, ${o.storeName}! Fiz o pedido #${o.number} no Coruripe Food.\n`
       + o.items.map((l) => `${l.qty}× ${l.name}`).join('\n')
-      + `\nTotal: ${brl(o.total)} (${PAY_LABEL[o.payment] || o.payment}${o.paymentStatus === 'pago' ? ' — pago no app' : ''})\n${o.customerName} — ${o.address}, ${o.bairro}`);
+      + `\nTotal: ${brl(o.total)} (${PAY_LABEL[o.payment] || o.payment}${o.paymentStatus === 'pago' ? ' — pago no app' : o.payment === 'dinheiro' ? ' na entrega' + (o.changeFor ? `, troco pra ${brl(o.changeFor)}` : ', sem troco') : ''})\n${o.customerName} — ${o.address}, ${o.bairro}`);
     unmountCardBrick();
     if (d.pix && d.pix.qrCode) showPix(o, d, txt);
     else if (d.card && o.paymentStatus === 'aguardando_cartao') showCardPending(o, d, txt);
     else {
       const cardOk = d.card && o.paymentStatus === 'pago';
+      const cashOk = o.payment === 'dinheiro';
       $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
       <div style="text-align:center;padding:20px 0">
-        <div style="font-size:54px">${cardOk ? '💳' : '✅'}</div><h2 style="margin:10px 0">${cardOk ? 'Cartão aprovado!' : `Pedido #${o.number} enviado!`}</h2>
-        <p class="muted">${cardOk ? `Pedido #${o.number} pago no cartão (1x). ` : ''}${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.</p>
+        <div style="font-size:54px">${cardOk ? '💳' : cashOk ? '💵' : '✅'}</div><h2 style="margin:10px 0">${cardOk ? 'Cartão aprovado!' : `Pedido #${o.number} enviado!`}</h2>
+        <p class="muted">${cardOk ? `Pedido #${o.number} pago no cartão (1x). ` : ''}${esc(o.storeName)} já recebeu no painel. Total ${brl(o.total)}.${cashOk ? ` Paga em <b>dinheiro na entrega</b>${o.changeFor ? `, troco pra ${brl(o.changeFor)} (volta ${brl(o.changeFor - o.total)})` : ''}.` : ''}</p>
         ${d.storeWhatsapp ? `<a href="https://wa.me/${d.storeWhatsapp}?text=${txt}" target="_blank"><button class="btn green">Confirmar no WhatsApp da loja</button></a>` : ''}
         <button class="btn" onclick="openTracking('${o.id}')">Acompanhar pedido</button>
         <button class="btn ghost" onclick="closeSheet();back()">Voltar pras lojas</button></div>`;
@@ -395,7 +408,7 @@ async function openTracking(orderId) {
     const idx = steps.indexOf(o.status);
     $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
       <h2 style="margin:0 0 6px">Pedido #${o.number} — ${esc(o.storeName)}</h2>
-      <p class="muted">Total ${brl(o.total)}${o.discount ? ` • 🎟️ cupom ${esc(o.couponCode)} −${brl(o.discount)}` : ''}</p>
+      <p class="muted">Total ${brl(o.total)} • ${PAY_LABEL[o.payment] || o.payment || ''}${o.payment === 'dinheiro' ? ' na entrega' + (o.changeFor ? ` • troco pra ${brl(o.changeFor)}` : '') : o.paymentStatus === 'pago' ? ' — pago' : ''}${o.discount ? ` • 🎟️ cupom ${esc(o.couponCode)} −${brl(o.discount)}` : ''}</p>
       ${o.status === 'recusado' ? '<p><b>❌ Pedido recusado pela loja.</b></p>'
         : steps.map((st, i) => `<div class="line"><span>${i <= idx ? '✅' : '⬜'} ${ORDER_LABEL[st]}</span></div>`).join('')}
       <div id="ratebox">${o.canRate ? rateHtml(o) : o.rated

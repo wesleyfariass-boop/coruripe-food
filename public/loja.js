@@ -12,7 +12,7 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';set
 /* ---------- Alerta sonoro de pedido novo ----------
    Toca repetido (sino gerado no navegador, sem arquivo) + vibra até o dono
    aceitar ou silenciar. Só alerta pedido PAGO (Pix/cartão aprovado) ou
-   antigo na entrega — pedido aguardando pagamento alerta quando aprovar.
+   em dinheiro na entrega — aguardando pagamento alerta quando aprovar.
    O navegador só libera áudio depois de um toque: botão "Ativar alerta
    sonoro" destrava e testa; a escolha fica salva no aparelho. */
 let lastOrders=[], alertOrder=null, alertTimer=null, audioCtx=null;
@@ -74,7 +74,9 @@ function checkNewOrders(orders){
   $('no_total').textContent='Total '+brl(alertOrder.total);
   $('no_pay').innerHTML=alertOrder.paymentStatus==='pago'
     ?(alertOrder.payment==='cartao_credito'?'💳 <b>Cartão pago no app</b>':'✅ <b>Pix pago no app</b>')
-    :'Pagamento na entrega';
+    :alertOrder.payment==='dinheiro'
+      ?`💵 <b>Dinheiro na entrega</b>${alertOrder.changeFor?' • troco pra '+brl(alertOrder.changeFor):''}`
+      :'Pagamento na entrega';
   $('neworder').classList.add('open');
   document.title='🔔 ('+queue.length+') Pedido novo! — Coruripe Food';
   startAlertSound();
@@ -130,6 +132,19 @@ async function changeStorePassword(){
     $('pw_cur').value=$('pw_new').value=$('pw_new2').value='';
     renderClaim();loadMp();toast('Senha trocada! ✅ Agora completa os dados e conecta o Mercado Pago.');
   }catch(e){toast(e.message);}}
+/* Comissão acumulada do dinheiro: desconta sozinha no próximo
+   Pix/cartão — o dono nunca paga depois na mão. */
+function renderBalance(b){
+  const box=$('balancebox');if(!box)return;
+  if(!b||!(b.accumulated>0)){box.innerHTML='';return;}
+  box.innerHTML=`<div class="card"><h3>💵 Comissão acumulada do dinheiro: ${brl(b.accumulated)}</h3>
+    <p class="muted">Das vendas em dinheiro, a comissão do app ficou acumulada — ela <b>desconta sozinha na próxima venda Pix/cartão</b>, junto com a comissão daquela venda. Você não precisa pagar nada depois na mão.${b.reserved>0?`<br>⏳ ${brl(b.reserved)} já está reservado num Pix/cartão aguardando pagamento.` : ''}</p></div>`;
+}
+async function refreshBalance(){
+  try{const s=await api('/api/panel/store');
+    if(myStore)myStore.commissionBalance=s.commissionBalance;
+    renderBalance(s.commissionBalance);}catch(e){/* mantém o que está na tela */}
+}
 async function show(){$('login').style.display='none';$('app').style.display='block';
   try{myStore=await api('/api/panel/store');
     localStorage.setItem('cf_store',JSON.stringify(myStore));}catch(e){
@@ -137,12 +152,12 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
       const mine=all.find(s=>s.id===myStore.id);
       if(mine){myStore=mine;localStorage.setItem('cf_store',JSON.stringify(myStore));}}catch(e2){}}
   $('storename').textContent=myStore.name;
-  renderAlertBox();renderClaim();
+  renderAlertBox();renderClaim();renderBalance(myStore.commissionBalance);
   // áudio só destrava com toque: primeiro toque na tela retoma o sino
   document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});
   renderHours();
   $('pendingbox').innerHTML=myStore.pendingOwner
-    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera o pagamento (só Pix/cartão no app, comissão já separada). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
+    ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (Pix, cartão ou dinheiro — a comissão do dinheiro acumula e desconta no próximo Pix/cartão). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
   loadOrders();loadMp();loadItems();loadRatings();
   setInterval(loadOrders,10000);
@@ -152,12 +167,13 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
 async function loadMp(){
   try{const s=await api('/api/panel/mp/status');
   $('mpbox').innerHTML=!s.configured
-    ? '<p class="muted">⚠️ O dono do app ainda não configurou o Mercado Pago. <b>Sem isso sua loja não recebe pedidos</b> — pagamento é só Pix/cartão dentro do app.</p>'
+    ? '<p class="muted">⚠️ O dono do app ainda não configurou o Mercado Pago. <b>Sem isso sua loja não recebe pedidos</b> — nem em dinheiro, porque é o Mercado Pago que desconta a comissão acumulada.</p>'
     : s.connected
-    ? `<p class="muted">✅ <b>Conectado.</b> O cliente paga o Pix${s.cardConfigured ? ' ou cartão de crédito (1x)' : ''} no app, a comissão de ${s.commissionPct}% do Coruripe Food já sai separada e o resto cai na sua conta Mercado Pago na hora.</p>
+    ? `<p class="muted">✅ <b>Conectado.</b> O cliente paga o Pix${s.cardConfigured ? ', cartão de crédito (1x)' : ''} no app ou <b>dinheiro na entrega</b>. No Pix/cartão, a comissão de ${s.commissionPct}% do Coruripe Food já sai separada e o resto cai na sua conta Mercado Pago na hora. No dinheiro, a comissão fica <b>acumulada</b> e desconta sozinha na próxima venda Pix/cartão.</p>
        <button class="btn small ghost" onclick="disconnectMp()">Desconectar</button>`
-    : `<p class="muted">⚠️ <b>Conectar o Mercado Pago é o que libera os pedidos da sua loja.</b> Sem conectar, sua loja aparece no app mas <b>não recebe pedido</b> — pagamento é só Pix e cartão de crédito dentro do app, com a comissão de ${s.commissionPct}% já separada. É rápido e só uma vez. Precisa ter chave Pix cadastrada na conta.</p>
+    : `<p class="muted">⚠️ <b>Conectar o Mercado Pago é o que libera os pedidos da sua loja.</b> Sem conectar, sua loja aparece no app mas <b>não recebe pedido</b> — o cliente paga Pix, cartão ou dinheiro, com a comissão de ${s.commissionPct}% separada no Pix/cartão e acumulada no dinheiro pra descontar no próximo Pix/cartão. É rápido e só uma vez. Precisa ter chave Pix cadastrada na conta.</p>
        <button class="btn" onclick="connectMp()">Conectar Mercado Pago</button>`;
+  renderBalance(s.commissionBalance);
   }catch(e){$('mpbox').innerHTML='<p class="muted">Não consegui conferir agora.</p>';}
 }
 async function connectMp(){try{const d=await api('/api/panel/mp/connect');location.href=d.url;}catch(e){toast(e.message);}}
@@ -197,6 +213,7 @@ async function autoHours(){
   }catch(e){toast(e.message);}}
 async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
 async function loadOrders(){
+  refreshBalance();
   try{const orders=await api('/api/panel/orders');
   lastOrders=orders;checkNewOrders(orders);
   $('orders').innerHTML=orders.length?orders.map(o=>`<div class="card">
@@ -207,14 +224,17 @@ async function loadOrders(){
     <div class="line"><span>Entrega (${esc(o.bairro)})</span><span>${brl(o.deliveryFee)}</span></div>
     <div class="line total"><span>Total</span><span>${brl(o.total)}</span></div>
     <p class="muted">👤 ${esc(o.customerName)} • ${esc(o.address)}, ${esc(o.bairro)}${o.reference?' • '+esc(o.reference):''}<br>
-    💳 ${{pix:'Pix',dinheiro:'Dinheiro',cartao:'Cartão na entrega',cartao_credito:'Cartão de crédito no app'}[o.payment]||o.payment}${o.changeFor?' • troco pra '+brl(o.changeFor):''}
+    ${o.payment==='dinheiro'?'💵 <b>Dinheiro na entrega</b>':'💳 '+({pix:'Pix',cartao:'Cartão na entrega',cartao_credito:'Cartão de crédito no app'}[o.payment]||o.payment)}${o.changeFor?' • troco pra '+brl(o.changeFor)+' (volta '+brl(o.changeFor-o.total)+')':o.payment==='dinheiro'?' • sem troco':''}
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?' • <b>💳 Cartão pago</b>':' • <b>✅ Pix pago no app</b>')
       :o.paymentStatus==='aguardando_cartao'?' • ⏳ aguardando cartão (só prepara quando aprovar)'
       :o.paymentStatus==='aguardando_pix'?' • ⏳ aguardando Pix':''
-    }${o.paymentStatus==='pagamento_recusado'?(o.payment==='cartao_credito'?' • ❌ Cartão recusado':' • ❌ Pix recusado/expirado'):''}</p>
+    }${o.paymentStatus==='pagamento_recusado'?(o.payment==='cartao_credito'?' • ❌ Cartão recusado':' • ❌ Pix recusado/expirado'):''}
+    ${o.payment==='dinheiro'&&o.status!=='recusado'?`<br>💵 Comissão deste pedido (${brl((o.commissionAmount||0)+(o.deliveryCommissionAmount||0))}) ficou <b>acumulada</b> — desconta na próxima venda Pix/cartão.`:''}
+    ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<br>✅ Neste pagamento também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}
+    ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<br>⏳ Se este pagamento aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}</p>
     ${deliveryHtml(o)}
     <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
-    ${o.paymentStatus==='pago'&&['aceito','preparando'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
@@ -235,7 +255,7 @@ function deliveryHtml(o){
   return `<p class="muted">${DELIVERY_LABEL[d.status]||d.status}`
     +(d.courierName?` • <b>${esc(d.courierName)}</b>`:'')
     +(d.courierWhatsapp?` • <a href="https://wa.me/${esc(d.courierWhatsapp)}" target="_blank">WhatsApp dele</a>`:'')
-    +`<br>Entregador recebe ${brl(o.courierAmount)} no Pix dele (taxa já paga no app; esse valor ficou na tua conta pra repassar)`
+    +`<br>Entregador recebe ${brl(o.courierAmount)} no Pix dele (${o.payment==='dinheiro'?'a taxa veio no dinheiro do cliente; separa esse valor pra repassar':'taxa já paga no app; esse valor ficou na tua conta pra repassar'})`
     +(d.status==='entregue'?(d.payoutStatus==='pago'?' • ✅ repasse feito':' • ⏳ repasse pendente'):'')
     +'</p>';
 }

@@ -95,7 +95,7 @@ body.cliente .line.total{border-top-color:#eee}
 body.cliente .btn{background:var(--vermelho);color:#fff;border-radius:999px;box-shadow:0 8px 20px rgba(228,0,43,.28)}
 body.cliente .btn.ghost{background:#fff;color:var(--ink);border:1.5px solid #eee;box-shadow:none}
 body.cliente .btn.green{background:var(--verde);color:#fff}
-body.cliente .pay{display:grid;grid-template-columns:1fr 1fr}
+body.cliente .pay{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 body.cliente .pay button{background:#fafafa;border:1.5px solid #eee;color:var(--ink);border-radius:14px}
 body.cliente .pay button.on{border-color:var(--vermelho);color:var(--vermelho)}
 body.cliente .pay button:disabled{opacity:.45;cursor:not-allowed}

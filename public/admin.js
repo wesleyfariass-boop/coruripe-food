@@ -19,7 +19,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   stores=await api('/api/admin/stores');tab(currentTab);}
 const backBtn=()=>`<button class="back" onclick="tab('lojas')" aria-label="Voltar para Lojas">← Lojas</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
+  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,taxa:viewTaxa,senha:viewSenha,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -34,7 +34,8 @@ async function viewLojas(){
       ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
       ${s.address?esc(s.address)+'<br>':''}${s.instagram?esc(s.instagram)+' • ':''}${s.opensAt?'🕐 '+esc(s.opensAt)+'–'+esc(s.closesAt)+(s.manualOverride===true?' (aberta na mão)':s.manualOverride===false?' (fechada na mão)':' (automático)')+'<br>':s.hours?'🕐 '+esc(s.hours)+'<br>':''}
       WhatsApp: ${esc(s.whatsapp||'—')}<br>
-      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão no app, comissão separada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}<br>
+      Mercado Pago: ${s.mpConnected?'✅ conectado (Pix/cartão/dinheiro, comissão separada ou acumulada)':'⚠️ não conectado — loja aparece, mas NÃO recebe pedido até conectar'}<br>
+      ${s.commissionBalance&&s.commissionBalance.accumulated>0?'💵 <b>Comissão acumulada do dinheiro: '+brl(s.commissionBalance.accumulated)+'</b> — desconta no próximo Pix/cartão dela'+(s.commissionBalance.reserved>0?' ('+brl(s.commissionBalance.reserved)+' reservado aguardando pagamento)':'')+'<br>':''}
       ${s.id==='senshi'?'🏠 Sua loja: você edita tudo.':adminEditable(s)?'🛠️ Ainda não reivindicada: você monta o cardápio; quando o dono trocar a senha, só ele edita.':'🔒 Cardápio, dados, horário e senha só o dono edita, no painel dele.'}</p>
       ${s.id!=='senshi'?`<div class="row" style="align-items:center">
         <label style="margin:0">Comissão %</label>
@@ -165,26 +166,37 @@ async function viewPedidos(){
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
       :o.paymentStatus==='aguardando_pix'?'<span class="badge">AGUARDANDO PIX</span>'
-      :o.paymentStatus==='pagamento_recusado'?'<span class="badge">❌ PAGAMENTO RECUSADO</span>':''}</h3>
+      :o.paymentStatus==='pagamento_recusado'?'<span class="badge">❌ PAGAMENTO RECUSADO</span>'
+      :o.payment==='dinheiro'?'<span class="badge">💵 DINHEIRO NA ENTREGA</span>':''}</h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
     ${o.discount?`<div class="line"><span>🎟️ Cupom ${esc(o.couponCode)}</span><span>−${brl(o.discount)}</span></div>`:''}
     ${o.delivery?`<p class="muted">🛵 Entrega: ${esc(o.delivery.status)}${o.delivery.courierName?' • '+esc(o.delivery.courierName):''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • repasse feito':' • repasse pendente'):''}</p>`:''}
+    ${o.payment==='dinheiro'?`<p class="muted">💵 Dinheiro na entrega${o.changeFor?' • troco pra '+brl(o.changeFor)+' (volta '+brl(o.changeFor-o.total)+')':' • sem troco'}${o.status!=='recusado'?' • comissão de '+brl((o.commissionAmount||0)+(o.deliveryCommissionAmount||0))+' <b>acumulada</b> pra descontar no próximo Pix/cartão':''}</p>`:''}
+    ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
+    ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
     <div class="row"><button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
-async function viewComissao(){
-  const month=new Date().toISOString().slice(0,7);
-  const d=await api('/api/admin/commission?month='+month);
-  $('view').innerHTML=`${backBtn()}<h2>Comissão de ${month}</h2>
-    <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Já caiu</th><th>Te deve</th></tr>
+let commissionPeriod='mes';
+async function viewComissao(period=commissionPeriod){
+  commissionPeriod=period;
+  const d=await api('/api/admin/commission?period='+period);
+  const btn=(p,lb)=>`<button class="chip${p===period?' on':''}" style="flex:1" onclick="viewComissao('${p}')">${lb}</button>`;
+  const itens=d.totalItemCommission??d.rows.reduce((a,r)=>a+(r.commissionReceived||0)+(r.commissionAccumulated||0)+(r.commissionDue||0),0);
+  const entrega=d.totalDeliveryCommission??d.rows.reduce((a,r)=>a+(r.deliveryCommissionReceived||0)+(r.deliveryCommissionAccumulated||0)+(r.deliveryCommissionDue||0),0);
+  $('view').innerHTML=`${backBtn()}<h2>💰 Comissão — ${esc(d.label||d.month||'')}</h2>
+    <div class="chips">${btn('dia','📅 Dia')}${btn('semana','🗓️ Semana')}${btn('mes','📆 Mês')}${btn('ano','🎯 Ano')}</div>
+    <p class="muted" style="margin:0 18px 12px">💰 Itens <b>${brl(itens)}</b> • 🛵 Entrega <b>${brl(entrega)}</b></p>
+    <table><tr><th>Loja</th><th>Pedidos</th><th>Vendeu</th><th>Já caiu</th><th>Acumulada</th><th>Te deve</th></tr>
     ${d.rows.map(r=>`<tr><td>${esc(r.storeName)}${r.pendingOwner?' (aguardando dono)':r.isExample?' (ex.)':''}<br><span class="muted">${r.commissionPct}%${r.mpConnected?' • MP ✅':''}</span></td>
       <td>${r.orders}</td><td>${brl(r.sales)}${r.discounts?`<br><span class="muted">cupons −${brl(r.discounts)}</span>`:''}</td>
       <td>${brl(r.commissionReceived||0)}<br><span class="muted">entrega ${brl(r.deliveryCommissionReceived||0)}</span></td>
+      <td><b>${brl(r.accumulatedTotal||0)}</b><br><span class="muted">itens ${brl(r.commissionAccumulated||0)} • entrega ${brl(r.deliveryCommissionAccumulated||0)}${r.accumulatedReserved?' • '+brl(r.accumulatedReserved)+' reservado':''}</span></td>
       <td><b>${brl(r.commissionDue)}</b><br><span class="muted">entrega ${brl(r.deliveryCommissionDue||0)}</span></td></tr>`).join('')}
-    <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
-    <p class="muted" style="margin:14px 18px">Comissão dos itens sobre o valor que o cliente paga (com desconto de cupom quando tem) + tua comissão da entrega (${d.deliveryCommissionPct||20}% da taxa, o resto é do entregador), pedidos não recusados. Pagamento agora é só Pix/cartão no app: "Já caiu" = comissão separada pelo Mercado Pago na hora; "Te deve" só aparece em pedido antigo (dinheiro/cartão na entrega) ou ainda aguardando pagamento. O SENSHI paga 0%.</p>`;
+    <tr><td colspan="3"><b>Total</b></td><td><b>${brl(d.totalReceived||0)}</b></td><td><b>${brl(d.totalAccumulated||0)}</b></td><td><b>${brl(d.totalDue)}</b></td></tr></table>
+    <p class="muted" style="margin:14px 18px">Já caiu = split Pix/cartão. Acumulada = dinheiro do período, desconta no próximo Pix/cartão. Te deve = aguardando pagamento.</p>`;
 }
 async function viewCupons(){
   const [coupons, allStores]=await Promise.all([api('/api/admin/coupons'),api('/api/admin/stores')]);
@@ -192,7 +204,7 @@ async function viewCupons(){
   const desc=c=>c.type==='percent'?c.value+'% off':brl(c.value)+' off';
   const validade=c=>c.expiresAt?'vale até '+new Date(c.expiresAt).toLocaleDateString('pt-BR'):'sem validade';
   $('view').innerHTML=`${backBtn()}<h2>🎟️ Cupons</h2>
-    <p class="muted" style="margin:0 18px 12px">Cupom pra trazer pedido extra (ex.: R$5 off acima de R$50). O desconto sai dos itens (entrega fora) e tua comissão é calculada sobre o valor <b>com</b> desconto. Uso só conta em pedido pago.</p>
+    <p class="muted" style="margin:0 18px 12px">Cupom pra trazer pedido extra (ex.: R$5 off acima de R$50). O desconto sai dos itens (entrega fora) e tua comissão é calculada sobre o valor <b>com</b> desconto. Uso conta em pedido pago ou em dinheiro (se a loja recusar, devolve).</p>
     <div class="card"><h3>Liberar cupom novo</h3>
     <label>Código</label><input id="cp_code" placeholder="Ex.: BEMVINDO5" autocapitalize="characters">
     <label>Desconto</label>
@@ -209,7 +221,7 @@ async function viewCupons(){
     ${coupons.length?coupons.map(c=>`<div class="card">
       <h3>🎟️ ${esc(c.code)} — ${desc(c)}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
       <p class="muted">${c.minOrder>0?'pedido a partir de '+brl(c.minOrder)+' • ':''}${c.storeId?'só '+esc(c.storeName):'todas as lojas'} • ${validade(c)}<br>
-      Usos: <b>${c.uses||0}</b>${c.maxUses?' de '+c.maxUses:''} (só pedido pago conta)</p>
+      Usos: <b>${c.uses||0}</b>${c.maxUses?' de '+c.maxUses:''} (pedido pago ou em dinheiro conta)</p>
       <div class="row">
         <button class="btn small ghost" onclick="toggleCoupon('${c.id}',${!c.active})">${c.active?'Desativar':'Ativar'}</button>
         <button class="btn small red" onclick="deleteCoupon('${c.id}','${esc(c.code)}')">Apagar</button>
@@ -281,7 +293,7 @@ async function deleteAd(id,title){if(!confirm('Apagar o anúncio '+title+'?'))re
 async function viewEntregadores(){
   const d=await api('/api/admin/couriers');
   $('view').innerHTML=`${backBtn()}<h2>🛵 Entrega Coruripe Food</h2>
-    <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda em Config), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
+    <p class="muted" style="margin:0 18px 12px"><b>${d.onlineNow} online agora</b> • tua comissão da entrega: <b>${d.deliveryCommissionPct}%</b> da taxa (muda na aba % Taxa), o resto é do entregador. A parte dele fica na conta da loja no split e é repassada no Pix dele — aqui fica o registro do a receber.</p>
     ${d.couriers.length?d.couriers.map(c=>`<div class="card">
       <h3>${c.photo?`<img src="${esc(c.photo)}" alt="" style="width:40px;height:40px;border-radius:50%;object-fit:cover;vertical-align:-12px"> `:'🛵 '}${esc(c.name)}${c.online?'<span class="badge">🟢 ONLINE</span>':'<span class="badge">offline</span>'}${c.active?'':'<span class="badge">DESATIVADO</span>'}</h3>
       <p class="muted">WhatsApp: ${esc(c.whatsapp)} • Pix: ${esc(c.pixKey||'—')}<br>
@@ -299,17 +311,21 @@ async function courierPayoutAll(id,name,pending){
     toast('Repasse marcado: '+brl(d.paid)+' em '+d.deliveries+' corrida(s).');viewEntregadores();}catch(e){toastError(e);}
 }
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
-async function viewConfig(){
+async function viewTaxa(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
-  $('view').innerHTML=`${backBtn()}<div class="card"><h3>Trocar senha do ADM</h3>
-    <label>Senha atual</label><input id="c_cur" type="password">
-    <label>Nova senha</label><input id="c_new" type="password">
-    <button class="btn" onclick="changePw()">Trocar</button></div>
-    <div class="card"><h3>🛵 Comissão da entrega</h3>
+  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🛵 Comissão da entrega</h3>
     <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador. Vale pros próximos pedidos.</p>
     <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
-    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>
-    <div class="card"><h3>Links</h3><p class="muted">
+    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>`;
+}
+function viewSenha(){
+  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🔑 Trocar senha do ADM</h3>
+    <label>Senha atual</label><input id="c_cur" type="password">
+    <label>Nova senha</label><input id="c_new" type="password">
+    <button class="btn" onclick="changePw()">Trocar</button></div>`;
+}
+function viewConfig(){
+  $('view').innerHTML=`${backBtn()}<div class="card"><h3>Links</h3><p class="muted">
     Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entrega Coruripe Food: <a href="/entregador">/entregador</a><br>
     Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
 }
