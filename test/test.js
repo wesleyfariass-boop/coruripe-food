@@ -1939,16 +1939,27 @@ const mpMock = http.createServer((req, res) => {
     assert.match(adminJs, /ad_duration_value[\s\S]*?ad_duration_unit/, 'duração horas/dias no formulário');
     assert.match(adminJs, /VENCIDO/, 'ADM marca anúncio vencido');
     assert.ok(homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('banner-anuncie')
-      && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('banner-loja'),
-      'Anuncie aqui dentro do carrossel, sem card separado abaixo');
+      && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('banner-loja')
+      && homeHtml.indexOf('banner-loja') < homeHtml.indexOf('Lojas em destaque'),
+      'Anuncie aqui e Tem loja dentro do carrossel, sem card separado abaixo');
     assert.strictEqual((homeHtml.match(/banner-anuncie/g) || []).length, 1,
       'só um Anuncie aqui na home');
+    // "Tem loja? Cadastre" também é slide do carrossel, depois do
+    // Anuncie aqui, mantendo o link de cadastro
+    assert.strictEqual((homeHtml.match(/banner-loja/g) || []).length, 1,
+      'só um Tem loja na home');
+    assert.match(homeHtml, /<a class="banner-loja" href="\/cadastrar">[\s\S]*?Tem loja\? Cadastre sua loja grátis/,
+      'slide Tem loja mantém o link de cadastro');
+    assert.match(clienteCss, /\.banner-loja\{[^}]*flex:0 0 86%;scroll-snap-align:start;height:150px/,
+      'Tem loja é slide do carrossel, mesmo tamanho do anúncio');
+    assert.doesNotMatch(clienteCss, /\.banner-loja\{[^}]*margin:/,
+      'Tem loja sem margem de card separado');
     assert.match(clientJs, /insertAdjacentHTML\('beforebegin', html\)/,
       'anúncios ativos entram antes do slide Anuncie aqui');
     assert.match(clientJs, /anuncie\.classList\.toggle\('multi', anuncios\.length > 0\)/,
       'com anúncio ativo, Anuncie aqui vira slide que espreita do lado');
-    assert.match(clienteCss, /\.banner-anuncie\{[^}]*flex:0 0 100%;scroll-snap-align:start;height:150px/,
-      'Anuncie aqui é slide do carrossel, mesmo tamanho do anúncio');
+    assert.match(clienteCss, /\.banner-anuncie\{[^}]*flex:0 0 86%;scroll-snap-align:start;height:150px/,
+      'Anuncie aqui é slide do carrossel, espreitando o Tem loja do lado');
     assert.match(clienteCss, /\.anuncio\.multi,\.banner-anuncie\.multi\{flex-basis:86%\}/,
       'slides mostram um pedaço do próximo');
     assert.match(clienteCss, /scroll-snap-type:x mandatory/, 'carrossel de arrastar');
