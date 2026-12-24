@@ -309,6 +309,8 @@ const mpMock = http.createServer((req, res) => {
       pendingOwner: true, password: 'vitrine123' }) });
     assert.strictEqual(r.status, 201); assert.strictEqual(r.body.pendingOwner, true);
     assert.strictEqual(r.body.open, false, 'vitrine nasce fechada');
+    assert.deepStrictEqual([r.body.mustChangePassword, r.body.claimPassword, r.body.adminEditable],
+      [true, 'vitrine123', true], 'loja montada no ADM nasce pra reivindicar, editável até o dono trocar a senha');
     r = await call('/api/admin/stores/vitrine-teste/items', { method: 'POST', headers: adminH,
       body: JSON.stringify({ name: 'Item Vitrine', price: 38.90, category: 'Combos' }) });
     assert.strictEqual(r.status, 201);
@@ -319,8 +321,15 @@ const mpMock = http.createServer((req, res) => {
       items: [{ id: comboVitrine.id, qty: 2 }] }) });
     assert.strictEqual(r.status, 400); assert.match(r.body.error, /implantação/);
 
-    // ADM ativa a loja (dono aceitou), mas sem Mercado Pago ela NÃO recebe
-    // pedido novo: nem Pix manual, nem dinheiro, nem cartão na entrega
+    // dono reivindica (troca a temporária) e aí o ADM ativa a loja; sem
+    // Mercado Pago ela NÃO recebe pedido novo em método nenhum
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'vitrine-teste', password: 'vitrine123' }) });
+    assert.strictEqual(r.status, 200);
+    r = await call('/api/panel/store/password', { method: 'POST',
+      headers: { Authorization: 'Bearer ' + r.body.token },
+      body: JSON.stringify({ current: 'vitrine123', next: 'vitrine456' }) });
+    assert.strictEqual(r.status, 200, 'dono reivindicou a vitrine');
     r = await call('/api/admin/stores/vitrine-teste', { method: 'PATCH', headers: adminH,
       body: JSON.stringify({ pendingOwner: false, open: true }) });
     assert.strictEqual(r.body.pendingOwner, false); assert.strictEqual(r.body.open, true);
@@ -344,7 +353,7 @@ const mpMock = http.createServer((req, res) => {
       status: 'entregue', paymentStatus: 'na_entrega', createdAt: new Date().toISOString() };
     app.stateForTest().orders.push(oldCashOrder);
     const pizzaOrder = oldCashOrder.id;
-    r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'vitrine-teste', password: 'vitrine123' }) });
+    r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'vitrine-teste', password: 'vitrine456' }) });
     assert.strictEqual(r.status, 200);
     r = await call('/api/panel/orders', { headers: { Authorization: 'Bearer ' + r.body.token } });
     const listedOld = r.body.find((o) => o.id === pizzaOrder);
@@ -529,10 +538,15 @@ const mpMock = http.createServer((req, res) => {
     assert.deepStrictEqual([r.body.open, r.body.scheduleOpen], [false, true]);
     r = await pedidoHorario();
     assert.strictEqual(r.status, 400); assert.doesNotMatch(r.body.error, /abre às/);
-    // ADM editar sem mudar o horário não desfaz o fechamento manual
+    // ADM mexe só na comissão: não desfaz o fechamento manual nem o horário
     r = await call('/api/admin/stores/horario-teste', { method: 'PATCH', headers: adminH,
-      body: JSON.stringify({ commissionPct: 10, opensAt: dentroAbre, closesAt: dentroFecha }) });
-    assert.strictEqual(r.body.manualOverride, false, 'edição sem mudar horário mantém o manual');
+      body: JSON.stringify({ commissionPct: 10 }) });
+    assert.strictEqual(r.body.manualOverride, false, 'comissão no ADM mantém o manual');
+    assert.deepStrictEqual([r.body.opensAt, r.body.closesAt], [dentroAbre, dentroFecha]);
+    // horário de loja do dono o ADM não edita mais
+    r = await call('/api/admin/stores/horario-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ opensAt: '08:00', closesAt: '20:00' }) });
+    assert.strictEqual(r.status, 403, 'ADM não edita horário de loja dos outros');
     // tirar o horário: volta a valer só o botão manual (estava fechada na mão)
     r = await call('/api/panel/store/hours', { method: 'PATCH', headers: horaH,
       body: JSON.stringify({ opensAt: null, closesAt: null }) });
@@ -552,6 +566,9 @@ const mpMock = http.createServer((req, res) => {
     const mpItem = r.body.id;
     r = await call('/api/store/login', { method: 'POST', body: JSON.stringify({ storeId: 'loja-mp-teste', password: 'mp123456' }) });
     const mpStoreH = { Authorization: 'Bearer ' + r.body.token };
+    r = await call('/api/panel/store/password', { method: 'POST', headers: mpStoreH,
+      body: JSON.stringify({ current: 'mp123456', next: 'mp654321' }) });
+    assert.strictEqual(r.status, 200, 'dono reivindicou antes de conectar o MP');
     r = await call('/api/panel/mp/status', { headers: mpStoreH });
     assert.deepStrictEqual([r.body.configured, r.body.connected], [true, false]);
     r = await call('/api/panel/mp/connect', { headers: mpStoreH });
@@ -779,6 +796,110 @@ const mpMock = http.createServer((req, res) => {
     assert.deepStrictEqual([r.body.order.subtotal, r.body.order.total, r.body.order.commissionAmount],
       [34.90, 37.90, 3.49], 'Monte seu Macarrão + taxa 3, comissão 10%');
 
+    // ---------- ADM não edita loja dos outros (só o dono, no painel dele) ----------
+    // ITALIANBOX já reivindicada/ativada: conteúdo travado pro ADM...
+    for (const body of [{ name: 'ITALIANBOX 2' }, { whatsapp: '82911112222' },
+      { description: 'mexido' }, { opensAt: '08:00', closesAt: '20:00' },
+      { open: false }, { password: 'nova1234' }, { commissionPct: 12, name: 'X' }]) {
+      r = await call('/api/admin/stores/italianbox', { method: 'PATCH', headers: adminH,
+        body: JSON.stringify(body) });
+      assert.strictEqual(r.status, 403, 'ADM bloqueado: ' + JSON.stringify(body));
+    }
+    r = await call('/api/admin/stores', { headers: adminH });
+    const italianLocked = r.body.find((s) => s.id === 'italianbox');
+    assert.deepStrictEqual([italianLocked.name, italianLocked.whatsapp, italianLocked.commissionPct,
+      italianLocked.opensAt, italianLocked.adminEditable],
+      ['ITALIANBOX', '5582999998888', 10, '11:00', false], 'nada mudou na loja do dono');
+    assert.strictEqual(r.body.find((s) => s.id === 'senshi').adminEditable, true, 'SENSHI editável');
+    // ...mas comissão % continua no ADM (geral do app), SENSHI 0% intocado
+    r = await call('/api/admin/stores/italianbox', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ commissionPct: 12 }) });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.commissionPct, 12);
+    r = await call('/api/admin/stores/italianbox', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ commissionPct: 10 }) });
+    assert.strictEqual(r.body.commissionPct, 10, 'comissão restaurada');
+    r = await call('/api/admin/stores/senshi', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ commissionPct: 5 }) });
+    assert.strictEqual(r.status, 400); assert.match(r.body.error, /SENSHI é 0%/);
+    r = await call('/api/admin/stores/senshi', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ deliveryTime: '40-60 min' }) });
+    assert.strictEqual(r.status, 200, 'SENSHI continua editável no ADM');
+    // cardápio no ADM: leitura sim, editar não
+    r = await call('/api/admin/stores/italianbox/items', { headers: adminH });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.length, 9, 'ADM lê o cardápio');
+    r = await call('/api/admin/stores/italianbox/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Item do ADM', price: 10 }) });
+    assert.strictEqual(r.status, 403, 'ADM não adiciona item na loja dos outros');
+    r = await call('/api/admin/items/' + italianItem, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ price: 1 }) });
+    assert.strictEqual(r.status, 403, 'ADM não muda preço do dono');
+    r = await call('/api/admin/items/' + italianItem, { method: 'DELETE', headers: adminH });
+    assert.strictEqual(r.status, 403, 'ADM não apaga item do dono');
+    r = await call('/api/stores/italianbox/menu');
+    assert.strictEqual(r.body.items.find((i) => i.id === italianItem).price, 34.90, 'preço intacto');
+    // token de ADM não é atalho pelas rotas do painel
+    for (const [path, opts] of [
+      ['/api/panel/store?storeId=italianbox', { method: 'PATCH', body: JSON.stringify({ description: 'x' }) }],
+      ['/api/panel/store/hours', { method: 'PATCH', body: JSON.stringify({ storeId: 'italianbox', opensAt: '08:00', closesAt: '20:00' }) }],
+      ['/api/panel/store/open', { method: 'PATCH', body: JSON.stringify({ storeId: 'italianbox', open: false }) }],
+      ['/api/panel/items?storeId=italianbox', { method: 'POST', body: JSON.stringify({ name: 'X', price: 10 }) }],
+      ['/api/panel/items/' + italianItem, { method: 'PATCH', body: JSON.stringify({ price: 1 }) }],
+      ['/api/panel/items/' + italianItem, { method: 'DELETE' }],
+      ['/api/panel/store/password?storeId=italianbox', { method: 'POST', body: JSON.stringify({ current: 'italian123', next: 'roubada1' }) }],
+      ['/api/panel/mp/disconnect', { method: 'POST', body: JSON.stringify({ storeId: 'italianbox' }) }],
+    ]) {
+      r = await call(path, { ...opts, headers: adminH });
+      assert.strictEqual(r.status, 403, 'painel com token ADM bloqueado: ' + path);
+    }
+    r = await call('/api/panel/mp/connect?storeId=italianbox', { headers: adminH });
+    assert.strictEqual(r.status, 403, 'ADM não conecta MP na conta do dono');
+    // pedidos no ADM: leitura sim, mudar etapa não
+    r = await call('/api/panel/orders', { headers: adminH });
+    assert.strictEqual(r.status, 200, 'ADM lê pedidos de todas');
+    const italianOrder = r.body.find((o) => o.storeId === 'italianbox');
+    r = await call('/api/panel/orders/' + italianOrder.id + '/status',
+      { method: 'PATCH', headers: adminH, body: JSON.stringify({ status: 'aceito' }) });
+    assert.strictEqual(r.status, 403, 'etapa do pedido só o dono muda');
+    // dono segue editando tudo no painel dele
+    r = await call('/api/panel/store', { method: 'PATCH', headers: italianH,
+      body: JSON.stringify({ deliveryTime: '50-60 min' }) });
+    assert.strictEqual(r.status, 200, 'dono edita dados');
+    r = await call('/api/panel/items', { method: 'POST', headers: italianH,
+      body: JSON.stringify({ name: 'Item do Dono', price: 15, category: 'Massas' }) });
+    assert.strictEqual(r.status, 201, 'dono adiciona item');
+    r = await call('/api/panel/items/' + r.body.id, { method: 'DELETE', headers: italianH });
+    assert.strictEqual(r.status, 200, 'dono apaga o item dele');
+    // loja ainda NÃO reivindicada: Wesley monta; reivindicou, trava
+    r = await call('/api/admin/stores', { method: 'POST', headers: adminH, body: JSON.stringify({
+      name: 'Montando Teste', category: 'Lanches', commissionPct: 10, pendingOwner: true }) });
+    assert.strictEqual(r.status, 201);
+    assert.deepStrictEqual([r.body.mustChangePassword, r.body.adminEditable], [true, true]);
+    assert.ok(r.body.claimPassword, 'temporária gerada pra repassar');
+    const montandoTemp = r.body.claimPassword;
+    r = await call('/api/admin/stores/montando-teste/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Item Montado', price: 20, category: 'Lanches' }) });
+    assert.strictEqual(r.status, 201, 'montando cardápio antes de reivindicar');
+    r = await call('/api/admin/stores/montando-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ description: 'Lanches da praça', opensAt: '18:00', closesAt: '23:00' }) });
+    assert.strictEqual(r.status, 200, 'corrigindo dados antes de reivindicar');
+    r = await call('/api/store/login', { method: 'POST',
+      body: JSON.stringify({ storeId: 'montando-teste', password: montandoTemp }) });
+    r = await call('/api/panel/store/password', { method: 'POST',
+      headers: { Authorization: 'Bearer ' + r.body.token },
+      body: JSON.stringify({ current: montandoTemp, next: 'montando123' }) });
+    assert.strictEqual(r.status, 200, 'dono reivindicou');
+    r = await call('/api/admin/stores/montando-teste/items', { method: 'POST', headers: adminH,
+      body: JSON.stringify({ name: 'Item Tardio', price: 10 }) });
+    assert.strictEqual(r.status, 403, 'reivindicou: cardápio travou pro ADM');
+    r = await call('/api/admin/stores/montando-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ description: 'mexido depois' }) });
+    assert.strictEqual(r.status, 403, 'reivindicou: dados travaram pro ADM');
+    r = await call('/api/admin/stores/montando-teste', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ commissionPct: 8 }) });
+    assert.strictEqual(r.status, 200, 'comissão continua no ADM');
+    r = await call('/api/admin/stores/montando-teste', { method: 'DELETE', headers: adminH });
+    assert.strictEqual(r.status, 200, 'apagar loja continua no ADM');
+
     // alerta sonoro + comanda imprimível (frontend do painel/ADM)
     const pageText = async (p) => { const res = await fetch(base + p);
       assert.strictEqual(res.status, 200, p); return res.text(); };
@@ -798,14 +919,20 @@ const mpMock = http.createServer((req, res) => {
     assert.match(comandaJs, /RETIRADA NO LOCAL/);
     const adminHtml = await pageText('/admin');
     assert.match(adminHtml, /\/comanda\.js/);
-    assert.match(await pageText('/admin.js'), /Imprimir comanda/);
-    assert.match(await pageText('/admin.js'), /Senha temporária pro dono/);
+    const adminJs = await pageText('/admin.js');
+    assert.match(adminJs, /Imprimir comanda/);
+    assert.match(adminJs, /Senha temporária pro dono/);
+    assert.match(adminJs, /Salvar comissão/, 'comissão % editável no ADM');
+    assert.match(adminJs, /só o dono edita/, 'ADM avisa que loja dos outros é só leitura');
+    assert.match(adminJs, /Ver cardápio/);
+    assert.doesNotMatch(adminJs, /Nova senha da loja/, 'ADM não troca senha de loja');
+    assert.doesNotMatch(adminJs, /n_pw|e_pw/, 'sem campo de senha de loja no ADM');
     assert.match(lojaJs, /Primeiro acesso: troca sua senha/);
     assert.match(lojaJs, /\/api\/panel\/store\/password/);
     const css = await pageText('/styles.css');
     assert.match(css, /@media print/); assert.match(css, /80mm/);
     assert.match(css, /#comanda-print/);
 
-    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel, ADM, split, alerta sonoro, comanda, ITALIANBOX aguardando dono).');
+    console.log('OK — todos os testes passaram (pedido só Pix/cartão no app, loja sem MP bloqueada, histórico antigo, taxa, comissão, horário, painel do dono, ADM sem editar loja dos outros, split, alerta sonoro, comanda, ITALIANBOX aguardando dono).');
   } finally { server.close(); mpMock.close(); }
 })().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
