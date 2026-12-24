@@ -496,7 +496,7 @@ checkLastOrder();
     const bar = document.createElement('div');
     bar.id = 'cf-instalar';
     bar.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#191919;color:#fff;border:1px solid #e4002b;border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.5);font-family:inherit';
-    bar.innerHTML = '<img src="/images/icone-coruripe-180.png" alt="" style="width:48px;height:48px;border-radius:12px">'
+    bar.innerHTML = '<img src="/images/icone-coruripe-180.png?v=3" alt="" style="width:48px;height:48px;border-radius:12px">'
       + '<div style="flex:1"><b>Coruripe Food</b><br><small style="opacity:.85">'
       + (ios ? 'Toca em Compartilhar e depois em Adicionar à Tela de Início' : 'Adiciona na tua tela inicial pra pedir rapidinho')
       + '</small></div>'
