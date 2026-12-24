@@ -54,8 +54,8 @@ itens com quantidade e observação, taxa, total, pagamento e selo
 
 Começa com o SENSHI real no topo (27 itens, comissão 0%) e a
 **ITALIANBOX aguardando o dono** (massas, Lagoa do Pau; cardápio público
-que o Wesley mandou em 2026-12-23, sem foto copiada e sem WhatsApp/Pix
-inventados).
+que o Wesley mandou em 2026-12-23, com as fotos dos pratos exatamente
+como no link e sem WhatsApp/Pix inventados).
 
 **Loja montada aguardando o dono reivindicar** (ITALIANBOX e, no ADM,
 loja EM BREVE cadastrada sem senha): nasce **PENDENTE/EM BREVE**, comissão
@@ -76,6 +76,8 @@ o Wesley repassa pro dono, que termina o cadastro assim:
 Só então os pedidos liberam, só Pix/cartão no app com a comissão separada.
 A ITALIANBOX entra no banco já no ar por migração única
 (`italianBoxVersion`), sem duplicar e sem ressuscitar se for apagada.
+A v2 da migração liga as fotos do cardápio público aos 9 itens já
+cadastrados, só onde ainda não tem foto (foto trocada pelo dono fica).
 
 **Cadastro público de loja** (`/cadastrar`, botão "Cadastre sua loja" no
 site do cliente e no painel `/loja`): qualquer dono cadastra a própria
