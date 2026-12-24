@@ -280,11 +280,22 @@ const needStoreOrAdmin = (req, res, next) => {
    conectado NÃO recebe pedido — comissão nunca depende de cobrar depois.
    Pedidos antigos em dinheiro/cartão na entrega continuam no histórico. */
 const storePaymentEnabled = (s) => !!(s && s.mp && s.mp.accessToken && mp.configured());
+/* Quem edita o conteúdo de uma loja: SÓ o dono dela, no painel /loja.
+   O ADM do Wesley é o geral do app (aprovar loja, comissão %, pedidos em
+   leitura, senha temporária pra repassar) — não edita cardápio, dados,
+   horário nem senha das lojas dos outros. Exceções: o SENSHI (loja dele)
+   e a loja ainda NÃO reivindicada (mustChangePassword: montada por ele
+   com senha temporária, dono ainda não entrou e trocou a senha) — essa
+   ele pode montar/corrigir; depois da troca, trava. */
+const OWNER_STORE_ID = 'senshi';
+const adminCanEditStore = (s) => !!s && (s.id === OWNER_STORE_ID || !!s.mustChangePassword);
+const ADMIN_EDIT_BLOCKED = 'loja de outro dono: cardápio, dados, horário e senha só ele edita no painel da loja';
 const publicStore = (s, admin) => { const { passwordHash, mp: mpConn, ownerName, claimPassword, ...rest } = s;
   /* claimPassword (senha temporária da loja aguardando dono) SÓ pro ADM,
      pro Wesley repassar; some quando o dono troca a senha. */
   return { ...rest, mustChangePassword: !!s.mustChangePassword,
-    ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '' } : {}),
+    ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '',
+      adminEditable: adminCanEditStore(s) } : {}),
     open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
@@ -302,6 +313,16 @@ const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status
   method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
   installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : o;
 const findStore = (id) => state.stores.find((s) => s.id === id);
+/* Trava das rotas /api/panel/*: token de ADM não é atalho pra editar a
+   loja dos outros (só SENSHI e loja ainda não reivindicada). O dono, com
+   token da loja dele, segue editando tudo no painel. Retorna true se barrou. */
+function blockAdminEdit(req, res, store) {
+  if (req.auth.role === 'admin' && !adminCanEditStore(store)) {
+    res.status(403).json({ error: ADMIN_EDIT_BLOCKED });
+    return true;
+  }
+  return false;
+}
 
 // ---------- Mercado Pago (split 1:1) ----------
 /* state do OAuth assinado (loja + validade), sem guardar nada no banco. */
@@ -591,6 +612,10 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
   if (req.auth.role === 'store' && o.storeId !== req.auth.storeId) return res.status(403).json({ error: 'pedido de outra loja' });
+  /* No ADM, pedido das outras lojas é só leitura (+ imprimir comanda):
+     quem aceita/avança etapa é o dono, no painel dele. SENSHI é dele. */
+  if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'pedido de outra loja: no ADM é só leitura, quem mexe é o dono no painel dele' });
   if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
   o.status = req.body.status;
   await save();
@@ -602,6 +627,7 @@ app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
   const open = (req.body || {}).open;
   if (open !== true && open !== false && open !== null)
     return res.status(400).json({ error: 'informe se quer abrir ou fechar a loja' });
@@ -618,6 +644,7 @@ app.patch('/api/panel/store/hours', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
   const b = req.body || {};
   const parsed = parseHours({
     opensAt: b.opensAt !== undefined ? b.opensAt : s.opensAt,
@@ -641,6 +668,7 @@ app.get('/api/panel/store', needStoreOrAdmin, (req, res) => {
 app.patch('/api/panel/store', needStoreOrAdmin, async (req, res) => {
   const s = findStore(panelStoreId(req));
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
   const b = req.body || {};
   if (b.whatsapp !== undefined) {
     let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
@@ -664,6 +692,8 @@ app.patch('/api/panel/store', needStoreOrAdmin, async (req, res) => {
 app.post('/api/panel/store/password', needStoreOrAdmin, async (req, res) => {
   const s = findStore(panelStoreId(req));
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (req.auth.role === 'admin' && s.id !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'senha da loja só o dono troca, no painel dele' });
   const b = req.body || {};
   if (sha(b.current || '') !== s.passwordHash)
     return res.status(401).json({ error: 'senha atual incorreta' });
@@ -690,6 +720,7 @@ app.get('/api/panel/items', needStoreOrAdmin, (req, res) => {
 app.post('/api/panel/items', needStoreOrAdmin, async (req, res) => {
   const s = findStore(panelStoreId(req));
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
   const b = req.body || {};
   if (!b.name || !(Number(b.price) > 0)) return res.status(400).json({ error: 'nome e preço são obrigatórios' });
   const item = { id: uid('item'), storeId: s.id, name: String(b.name).slice(0, 100),
@@ -706,6 +737,8 @@ const ownItem = (req, res) => {
   if (!item) { res.status(404).json({ error: 'item não encontrado' }); return null; }
   if (req.auth.role === 'store' && item.storeId !== req.auth.storeId) {
     res.status(403).json({ error: 'item de outra loja' }); return null; }
+  if (req.auth.role === 'admin' && !adminCanEditStore(findStore(item.storeId))) {
+    res.status(403).json({ error: ADMIN_EDIT_BLOCKED }); return null; }
   return item;
 };
 app.patch('/api/panel/items/:id', needStoreOrAdmin, async (req, res) => {
@@ -739,6 +772,8 @@ app.get('/api/panel/mp/connect', needStoreOrAdmin, (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (req.auth.role === 'admin' && s.id !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'Mercado Pago só o dono conecta, com a conta dele, no painel da loja' });
   if (s.mustChangePassword)
     return res.status(403).json({ error: 'troca a senha temporária da loja antes de conectar o Mercado Pago' });
   if (!mp.configured()) return res.status(400).json({ error: 'Mercado Pago ainda não configurado pelo dono do app' });
@@ -748,23 +783,34 @@ app.post('/api/panel/mp/disconnect', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (req.auth.role === 'admin' && s.id !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'Mercado Pago só o dono desconecta, no painel da loja' });
   delete s.mp;
   await save();
   res.json({ ok: true, connected: false });
 });
 
 // ---------- ADM do dono ----------
+/* ADM é o geral do app: lista/status das lojas, aprovar/ativar, comissão %
+   de cada loja, pedidos em leitura, comissão do mês e a senha temporária
+   pra repassar. Cardápio/dados/horário/senha de loja dos outros só o dono
+   edita no painel dele — exceção: loja ainda não reivindicada (montada
+   aqui, dono não trocou a senha temporária) e o SENSHI, que é dele. */
 app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map((s) => publicStore(s, true))));
 app.post('/api/admin/stores', needAdmin, async (req, res) => {
   const b = req.body || {};
   if (!b.name) return res.status(400).json({ error: 'nome da loja é obrigatório' });
+  if (b.password && String(b.password).length < 6)
+    return res.status(400).json({ error: 'senha temporária com pelo menos 6 caracteres' });
   const hours = parseHours(b);
   if (hours.error) return res.status(400).json({ error: hours.error });
   let id = slugify(b.name);
   if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
-  /* Loja pendente sem senha definida: gera temporária pro dono reivindicar
-     (aparece só no ADM; ele troca no primeiro acesso ao painel). */
-  const claimPassword = (!b.password && b.pendingOwner) ? makeClaimPassword() : '';
+  /* Loja montada no ADM nasce pra reivindicar: senha temporária (gerada ou
+     a que ele definir) visível só no ADM pra repassar; o dono entra em
+     /loja, troca a senha e aí o conteúdo trava pra ele. Enquanto não
+     reivindica, o Wesley monta o cardápio aqui. */
+  const claimPassword = b.password ? String(b.password) : makeClaimPassword();
   const store = { id, name: String(b.name).slice(0, 80), category: b.category || 'Comida',
     emoji: b.emoji || '🍽️', description: b.description || '',
     whatsapp: String(b.whatsapp || '').replace(/\D/g, ''), pixKey: b.pixKey || '',
@@ -775,8 +821,8 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     isExample: !!b.isExample, pendingOwner: !!b.pendingOwner,
     open: b.pendingOwner ? false : b.open !== false,
-    ...(claimPassword ? { claimPassword, mustChangePassword: true } : {}),
-    sort: Number(b.sort) || 10, passwordHash: sha(b.password || claimPassword || 'loja123') };
+    claimPassword, mustChangePassword: true,
+    sort: Number(b.sort) || 10, passwordHash: sha(claimPassword) };
   state.stores.push(store);
   await save();
   res.status(201).json(publicStore(store, true));
@@ -785,6 +831,20 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   const s = findStore(req.params.id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const b = req.body || {};
+  /* Geral do app (sempre pode): aprovar/ativar (pendingOwner), comissão %,
+     ordem/exemplo. Conteúdo da loja (dados, horário, abrir/fechar na mão)
+     só SENSHI ou loja ainda não reivindicada; senha de loja dos outros,
+     nunca — nem a temporária ele troca, só repassa. */
+  if (b.password && s.id !== OWNER_STORE_ID)
+    return res.status(403).json({ error: 'senha da loja só o dono troca, no painel dele' });
+  if (s.id === OWNER_STORE_ID && b.commissionPct !== undefined && Number(b.commissionPct) !== 0)
+    return res.status(400).json({ error: 'o SENSHI é 0% de comissão' });
+  const contentKeys = ['name', 'category', 'emoji', 'description', 'whatsapp', 'pixKey',
+    'deliveryTime', 'image', 'address', 'instagram', 'hours', 'opensAt', 'closesAt'];
+  const touchesContent = contentKeys.some((k) => b[k] !== undefined)
+    || (b.open !== undefined && b.pendingOwner === undefined); // open junto da aprovação é ativar
+  if (touchesContent && !adminCanEditStore(s))
+    return res.status(403).json({ error: ADMIN_EDIT_BLOCKED });
   const wasPending = !!s.pendingOwner;
   /* Ativar só depois de o dono terminar o cadastro: senha trocada e
      WhatsApp dele no painel (sem isso não tem como chamar nem confirmar). */
@@ -832,6 +892,7 @@ app.get('/api/admin/stores/:id/items', needAdmin, (req, res) =>
 app.post('/api/admin/stores/:id/items', needAdmin, async (req, res) => {
   const s = findStore(req.params.id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (!adminCanEditStore(s)) return res.status(403).json({ error: ADMIN_EDIT_BLOCKED });
   const b = req.body || {};
   if (!b.name || !(Number(b.price) > 0)) return res.status(400).json({ error: 'nome e preço são obrigatórios' });
   const item = { id: uid('item'), storeId: s.id, name: String(b.name).slice(0, 100),
@@ -845,6 +906,8 @@ app.post('/api/admin/stores/:id/items', needAdmin, async (req, res) => {
 app.patch('/api/admin/items/:id', needAdmin, async (req, res) => {
   const item = state.items.find((i) => i.id === req.params.id);
   if (!item) return res.status(404).json({ error: 'item não encontrado' });
+  if (!adminCanEditStore(findStore(item.storeId)))
+    return res.status(403).json({ error: ADMIN_EDIT_BLOCKED });
   const b = req.body || {};
   if (b.name !== undefined) item.name = String(b.name).slice(0, 100);
   if (b.description !== undefined) item.description = String(b.description).slice(0, 250);
@@ -857,6 +920,9 @@ app.patch('/api/admin/items/:id', needAdmin, async (req, res) => {
   res.json(item);
 });
 app.delete('/api/admin/items/:id', needAdmin, async (req, res) => {
+  const item = state.items.find((i) => i.id === req.params.id);
+  if (item && !adminCanEditStore(findStore(item.storeId)))
+    return res.status(403).json({ error: ADMIN_EDIT_BLOCKED });
   state.items = state.items.filter((i) => i.id !== req.params.id);
   await save();
   res.json({ ok: true });
