@@ -16,9 +16,17 @@ topo e paga **0%**. Projeto separado do sistema do SENSHI e do app de corridas.
   (preparando → saiu → entregue), abrir/fechar a loja, horário de
   funcionamento, conectar/desconectar o Mercado Pago, **alerta sonoro de
   pedido novo** e **imprimir comanda**.
-- `/admin` — ADM do dono: cadastrar/editar/apagar loja, cardápio de cada loja,
-  comissão %, pedidos de todas, **comissão do mês** (quanto cada loja deve),
-  trocar senha do ADM, **imprimir comanda** de qualquer pedido.
+- `/admin` — ADM do dono do app, só o geral: cadastrar loja pra reivindicar,
+  **aprovar/ativar**, **comissão % de cada loja**, pedidos de todas em
+  leitura, **comissão do mês**, senha temporária pra repassar, apagar loja,
+  trocar senha do ADM, **imprimir comanda**. Cardápio, dados, horário e
+  senha das lojas dos outros ele **não edita** (decisão do Wesley em
+  2026-12-23: só o dono da loja tem acesso, no painel `/loja` dele) — no
+  ADM o cardápio alheio é só leitura, pra conferir antes de aprovar.
+  Exceções: o **SENSHI** (loja dele, comissão travada em 0%) e a loja
+  ainda **não reivindicada** (montada por ele, dono não trocou a senha
+  temporária), que ele monta/corrige até o dono reivindicar. A trava é no
+  servidor, inclusive nas rotas `/api/panel/*` com token de ADM.
 
 **Alerta de pedido novo + comanda** (2026-12-23): no painel `/loja`,
 pedido pago novo (Pix/cartão aprovado; aguardando pagamento só alerta
@@ -88,9 +96,10 @@ pedido. Salvar um horário novo volta ao automático. Sem horário, vale só
 o botão manual, como sempre foi (o SENSHI continua assim até definir um).
 
 O Wesley também cadastra manual no ADM → Lojas → botão grande
-**➕ Cadastrar loja** no topo (nome, categoria, dono, WhatsApp, Pix,
-comissão %, senha; nasce EM BREVE se marcar a opção) e cai direto no
-cardápio da loja nova pra montar os itens. A migração
+**➕ Cadastrar loja** no topo (nome, categoria, dono, WhatsApp se souber,
+comissão %, horário opcional; nasce EM BREVE pra reivindicar, com senha
+temporária gerada) e cai direto no cardápio da loja nova pra montar os
+itens. Depois que o dono reivindica, ele não edita mais o conteúdo dela. A migração
 do banco já no ar (v2: tira exemplos e as 4 vitrines de 2026-12-23,
 preservando vitrine ativada/conectada) roda sozinha no primeiro acesso
 após o deploy, sem mexer no SENSHI nem nos pedidos.
@@ -98,10 +107,10 @@ após o deploy, sem mexer no SENSHI nem nos pedidos.
 ## Senhas iniciais (trocar no primeiro uso!)
 - ADM: variável `ADMIN_PASSWORD` (padrão de código `coruripe123`) → trocar em
   ADM → Config.
-- SENSHI (painel da loja): `senshi123` → trocar em ADM → Lojas → Editar.
-- Loja nova cadastrada no ADM: senha definida no cadastro. Antes de
-  entregar o painel ao dono, definir uma nova em ADM → Lojas → Editar →
-  Nova senha da loja; o dono troca no primeiro uso.
+- SENSHI (painel da loja): `senshi123` → trocar no painel `/loja` dele.
+- Loja nova cadastrada no ADM: nasce com **senha temporária** (gerada, ou a
+  definida na criação via API), visível só no ADM pra repassar. O dono
+  troca no primeiro acesso; o ADM não troca senha de loja dos outros.
 
 ## Rodar local
 ```
@@ -125,10 +134,13 @@ Sem `DATABASE_URL` roda em memória (teste/demonstração; dados somem ao reinic
    Não precisa cartão nem upgrade em nenhum dos dois.
 
 ## Como cadastrar uma loja nova (pro Wesley)
-ADM (`/admin`) → Lojas → preencher nome, categoria, WhatsApp, Pix, comissão %
-e senha da loja → **Cadastrar loja** → na loja, **Cardápio** → adicionar os
-itens com preço. A loja entra no app na hora; o dono dela usa `/loja` com a
-senha que você definiu.
+ADM (`/admin`) → Lojas → **➕ Cadastrar loja** → preencher nome, categoria,
+dono, WhatsApp (se souber), comissão % e horário (opcional) → **Cadastrar**
+→ montar o cardápio dela (editável enquanto o dono não reivindica) →
+repassar a **senha temporária** do card da loja. O dono entra em `/loja`,
+troca a senha, completa os dados e conecta o Mercado Pago dele; aí você
+aprova no ADM. Depois disso, cardápio/dados/horário/senha são só dele —
+no seu ADM ficam aprovação, comissão %, pedidos (leitura) e comissão do mês.
 
 ## Pagamento dividido — Mercado Pago (split 1:1)
 Com a loja conectada, o cliente paga Pix ou cartão de crédito (1x) dentro do
