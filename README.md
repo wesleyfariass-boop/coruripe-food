@@ -37,7 +37,30 @@ data/hora, cliente, WhatsApp, endereço/bairro/referência ou retirada,
 itens com quantidade e observação, taxa, total, pagamento e selo
 **PAGO** quando aprovado (`public/comanda.js`).
 
-Começa só com o SENSHI real no topo (27 itens, comissão 0%).
+Começa com o SENSHI real no topo (27 itens, comissão 0%) e a
+**ITALIANBOX aguardando o dono** (massas, Lagoa do Pau; cardápio público
+que o Wesley mandou em 2026-12-23, sem foto copiada e sem WhatsApp/Pix
+inventados).
+
+**Loja montada aguardando o dono reivindicar** (ITALIANBOX e, no ADM,
+loja EM BREVE cadastrada sem senha): nasce **PENDENTE/EM BREVE**, comissão
+**10%**, sem Mercado Pago e **sem receber pedido**. O ADM mostra a
+**senha temporária** dela (só lá — nunca aparece no site do cliente);
+o Wesley repassa pro dono, que termina o cadastro assim:
+1. Entra em `/loja`, escolhe a loja e usa a senha temporária.
+2. Troca a senha em **🔑 Trocar senha do painel** (obrigatório: sem trocar
+   não conecta o Mercado Pago, a temporária morre e some do ADM).
+3. Completa **🏪 Dados da loja** (nome dele, WhatsApp, endereço, descrição).
+4. Confere cardápio e horário (ITALIANBOX entrou 11:00–22:00 como base;
+   o cardápio público dizia dom e ter a sáb 11:00–14:30 e 18:00–22:00,
+   segunda fechado — o sistema só tem um abre/fecha por dia, o dono
+   ajusta no painel).
+5. Conecta o Mercado Pago dele no painel (rápido, uma vez).
+6. O Wesley aprova em ADM → **⏳ Aguardando aprovação** → **✅ Aprovar e
+   ativar** (o ADM não ativa antes da troca de senha e do WhatsApp).
+Só então os pedidos liberam, só Pix/cartão no app com a comissão separada.
+A ITALIANBOX entra no banco já no ar por migração única
+(`italianBoxVersion`), sem duplicar e sem ressuscitar se for apagada.
 
 **Cadastro público de loja** (`/cadastrar`, botão "Cadastre sua loja" no
 site do cliente e no painel `/loja`): qualquer dono cadastra a própria
