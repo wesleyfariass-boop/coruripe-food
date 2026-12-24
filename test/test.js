@@ -1154,6 +1154,82 @@ const mpMock = http.createServer((req, res) => {
     assert.deepStrictEqual(r.body.map((a) => a.title), ['Combo 02'], 'anúncio dele sai na home');
     r = await call('/api/admin/ads/' + adComboId, { method: 'DELETE', headers: adminH });
     assert.strictEqual(r.status, 200);
+    // preço do anúncio: padrão R$5/hora e R$30/dia, Wesley muda no ADM
+    r = await call('/api/ads/prices');
+    assert.deepStrictEqual(r.body, { hour: 5, day: 30 }, 'preço padrão do anúncio');
+    r = await call('/api/admin/settings', { method: 'PATCH',
+      body: JSON.stringify({ adPriceHour: 99, adPriceDay: 99 }) });
+    assert.strictEqual(r.status, 401, 'preço do anúncio só o ADM muda');
+    r = await call('/api/admin/settings', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ adPriceHour: -1, adPriceDay: 30 }) });
+    assert.strictEqual(r.status, 400, 'preço negativo recusado');
+    r = await call('/api/admin/settings', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ adPriceHour: 7.5, adPriceDay: 40 }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.adPriceHour, r.body.adPriceDay], [7.5, 40],
+      'ADM muda os preços sem mexer na % da entrega');
+    r = await call('/api/ads/prices');
+    assert.deepStrictEqual(r.body, { hour: 7.5, day: 40 }, 'home mostra o preço atual');
+    r = await call('/api/admin/settings', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ adPriceHour: 5, adPriceDay: 30 }) });
+    assert.strictEqual(r.status, 200);
+    // duração: horas/dias vira vencimento e sai do ar sozinho ao vencer
+    for (const bad of [{ title: 'Duração zero', storeId: 'senshi', durationValue: 0, durationUnit: 'horas' },
+      { title: 'Duração negativa', storeId: 'senshi', durationValue: -2, durationUnit: 'dias' },
+      { title: 'Unidade errada', storeId: 'senshi', durationValue: 1, durationUnit: 'semanas' },
+      { title: 'Sem quantidade', storeId: 'senshi', durationUnit: 'horas' }]) {
+      r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify(bad) });
+      assert.strictEqual(r.status, 400, 'duração inválida recusada: ' + JSON.stringify(bad));
+    }
+    const antes = Date.now();
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Por 2 horas', storeId: 'senshi', durationValue: 2, durationUnit: 'horas' }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.durationValue, r.body.durationUnit, r.body.expired], [2, 'horas', false]);
+    const venceEm = Date.parse(r.body.expiresAt);
+    assert.ok(venceEm >= antes + 2 * 3600e3 - 5000 && venceEm <= Date.now() + 2 * 3600e3 + 5000,
+      'vence 2 horas depois de criar');
+    const adDuracaoId = r.body.id, venceOriginal = r.body.expiresAt;
+    // editar sem mudar a duração não renova o vencimento
+    r = await call('/api/admin/ads/' + adDuracaoId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ title: 'Por 2 horas (editado)', storeId: 'senshi',
+        durationValue: 2, durationUnit: 'horas' }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.strictEqual(r.body.expiresAt, venceOriginal, 'editar não renova sem querer');
+    // mudar a duração conta de agora (1 dia)
+    r = await call('/api/admin/ads/' + adDuracaoId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ title: 'Por 1 dia', storeId: 'senshi',
+        durationValue: 1, durationUnit: 'dias' }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.ok(Date.parse(r.body.expiresAt) > Date.parse(venceOriginal), 'nova duração estende o vencimento');
+    // vencido não sai na home, mas o ADM vê com selo de vencido
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Já venceu', storeId: 'senshi',
+      expiresAt: new Date(Date.now() - 3600e3).toISOString() }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    assert.strictEqual(r.body.expired, true, 'anúncio vencido marcado');
+    const adVencidoId = r.body.id;
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body.map((a) => a.title), ['Por 1 dia'],
+      'home: vencido sai do ar sozinho, válido fica');
+    r = await call('/api/admin/ads', { headers: adminH });
+    assert.strictEqual(r.body.find((a) => a.id === adVencidoId).expired, true,
+      'ADM lista o vencido pra ele renovar ou apagar');
+    // limpar a duração deixa sem prazo e volta pra home
+    r = await call('/api/admin/ads/' + adVencidoId, { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ title: 'Sem prazo agora', storeId: 'senshi',
+        durationValue: null, durationUnit: '' }) });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual([r.body.expiresAt, r.body.expired], [null, false], 'sem prazo não vence');
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body.map((a) => a.title), ['Por 1 dia', 'Sem prazo agora'],
+      'renovado volta pra home');
+    for (const id of [adDuracaoId, adVencidoId]) {
+      r = await call('/api/admin/ads/' + id, { method: 'DELETE', headers: adminH });
+      assert.strictEqual(r.status, 200);
+    }
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body, [], 'limpou os anúncios de duração');
 
     // ---------- avaliação, pontuação e ranking ----------
     r = await call('/api/stores');
@@ -1823,11 +1899,22 @@ const mpMock = http.createServer((req, res) => {
       'anúncio abaixo das categorias, antes das lojas');
     const clienteCss = await pageText('/cliente.css');
     assert.match(clienteCss, /\.anuncios:empty\{display:none\}/, 'sem anúncio, sem espaço vazio');
-    // convite pra contratar anúncio: sempre na home, abaixo do carrossel
+    // convite pra contratar anúncio: sempre na home, abaixo do carrossel,
+    // com preço por hora/dia e botão por plano pro WhatsApp do Wesley
     assert.match(homeHtml, /Anuncie aqui/, 'home chama pra anunciar');
     assert.match(homeHtml, /Quer anunciar sua loja\?/, 'convite curto pra contratar anúncio');
-    assert.match(homeHtml, /https:\/\/wa\.me\/5582991116249\?text=Quero%20anunciar%20no%20Coruripe%20Food/,
-      'botão abre o WhatsApp do Wesley com mensagem pronta');
+    assert.match(homeHtml, /1 hora <span id="precoAnuncioHora">R\$ 5<\/span> · 1 dia <span id="precoAnuncioDia">R\$ 30<\/span>/,
+      'home mostra 1 hora R$ 5 e 1 dia R$ 30');
+    assert.match(homeHtml, /id="anuncieHora" href="https:\/\/wa\.me\/5582991116249\?text=Quero%20anunciar%20no%20Coruripe%20Food%20por%201%20hora%20\(R%24%205\)"/,
+      'plano hora abre o WhatsApp dizendo o plano');
+    assert.match(homeHtml, /id="anuncieDia" href="https:\/\/wa\.me\/5582991116249\?text=Quero%20anunciar%20no%20Coruripe%20Food%20por%201%20dia%20\(R%24%2030\)"/,
+      'plano dia abre o WhatsApp dizendo o plano');
+    assert.match(clientJs, /\/api\/ads\/prices/, 'home busca o preço atual do anúncio');
+    assert.match(clientJs, /renderPrecosAnuncio/, 'home atualiza preço e botões do convite');
+    assert.match(adminJs, /saveAdPrices/, 'ADM muda o preço do anúncio na aba Anúncios');
+    assert.match(adminJs, /ad_price_hour[\s\S]*?ad_price_day/, 'campos hora/dia no ADM');
+    assert.match(adminJs, /ad_duration_value[\s\S]*?ad_duration_unit/, 'duração horas/dias no formulário');
+    assert.match(adminJs, /VENCIDO/, 'ADM marca anúncio vencido');
     assert.ok(homeHtml.indexOf('id="anuncios"') < homeHtml.indexOf('banner-anuncie')
       && homeHtml.indexOf('banner-anuncie') < homeHtml.indexOf('Lojas em destaque'),
       'convite abaixo do carrossel de anúncios, antes das lojas');
