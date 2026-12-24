@@ -1138,6 +1138,22 @@ const mpMock = http.createServer((req, res) => {
     }
     r = await call('/api/ads');
     assert.deepStrictEqual(r.body, [], 'apagou tudo: home sem banner de novo');
+    // bug 23/12 23:08: Publicar com id de edição velho dava
+    // "anúncio não encontrado" (PATCH em id morto). PATCH morto é 404,
+    // e o payload exato dele (foto + SENSHI + ativo) cria via POST.
+    r = await call('/api/admin/ads/anuncio_inexistente', { method: 'PATCH', headers: adminH,
+      body: JSON.stringify({ title: 'Combo 02', storeId: 'senshi' }) });
+    assert.strictEqual(r.status, 404); assert.match(r.body.error, /anúncio não encontrado/);
+    r = await call('/api/admin/ads', { method: 'POST', headers: adminH, body: JSON.stringify({
+      title: 'Combo 02', text: '',
+      image: 'https://senshi-production.up.railway.app/images/combo02.jpg',
+      storeId: 'senshi', link: '', sort: null, active: true }) });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const adComboId = r.body.id;
+    r = await call('/api/ads');
+    assert.deepStrictEqual(r.body.map((a) => a.title), ['Combo 02'], 'anúncio dele sai na home');
+    r = await call('/api/admin/ads/' + adComboId, { method: 'DELETE', headers: adminH });
+    assert.strictEqual(r.status, 200);
 
     // ---------- avaliação, pontuação e ranking ----------
     r = await call('/api/stores');
@@ -1792,6 +1808,13 @@ const mpMock = http.createServer((req, res) => {
     // anúncios: aba no ADM, carrossel na home, sem anúncio = sem espaço
     assert.match(adminJs, /viewAnuncios/, 'tela de anúncios no ADM');
     assert.match(adminJs, /Publicar anúncio/, 'criar anúncio no ADM');
+    // id de edição fora da lista não pode virar PATCH em id morto
+    assert.match(adminJs, /if\(editingAd&&!ads\.some\(a=>a\.id===editingAd\)\)editingAd=null/,
+      'edição velha limpa ao recarregar a lista');
+    assert.match(adminJs, /const editing=\(editingAd&&ads\.some\(a=>a\.id===editingAd\)\)\?editingAd:null/,
+      'Publicar só faz PATCH se o anúncio ainda existe');
+    assert.match(adminJs, /anúncio não encontrado[\s\S]*?method:'POST'/,
+      '404 ao editar vira criação, sem erro na cara do Wesley');
     assert.match(clientJs, /renderAnuncios/, 'banner de anúncio na home');
     assert.match(clientJs, /\/api\/ads/, 'home busca os anúncios ativos');
     const homeHtml = await pageText('/');
