@@ -23,7 +23,7 @@ function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.cla
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
-async function viewLojas(){
+async function lojasHtml(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
   const active=stores.filter(s=>!s.pendingOwner);
@@ -50,7 +50,7 @@ async function viewLojas(){
         ${s.id==='senshi'&&!s.pendingOwner?`<button class="btn small ghost" onclick="event.stopPropagation();toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${sec}${s.id}"></div></div>`;
-  $('view').innerHTML=`<button class="back" onclick="tab('config')">← Config</button>
+  return `
     ${(()=>{const minha=stores.find(s=>s.id==='senshi');return minha?`<div class="card" style="text-align:center">
       <h3 style="margin:0 0 6px">🍣 SENSHI — ${minha.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
       <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar o SENSHI':'Abrir o SENSHI'}</button>
@@ -72,6 +72,7 @@ async function viewLojas(){
     ${pending.length?`<h2>⏳ Aguardando aprovação (${pending.length})</h2>`+pending.map(s=>card(s,'p-')).join(''):''}
     <h2>Lojas (${active.length})</h2>` + active.map(card).join('');
 }
+async function viewLojas(){$('view').innerHTML=await lojasHtml();}
 async function createStore(){
   const b={name:$('n_name').value.trim(),category:$('n_cat').value.trim()||'Comida',
     ownerName:$('n_owner').value.trim(),whatsapp:$('n_whats').value,
@@ -398,22 +399,30 @@ async function courierPayoutAll(id,name,pending){
     toast('Repasse marcado: '+brl(d.paid)+' em '+d.deliveries+' corrida(s).');viewEntregadores();}catch(e){toastError(e);}
 }
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
+async function toggleConfig(id){
+  const el=$('cfg-'+id);const abrir=el.style.display==='none';
+  for(const t of ['lojas','senha','entrega','links'])$('cfg-'+t).style.display='none';
+  if(!abrir)return;
+  el.style.display='block';
+  if(id==='lojas'&&!el.dataset.loaded){el.innerHTML='<p class="muted">Carregando lojas…</p>';
+    el.innerHTML=await lojasHtml();el.dataset.loaded='1';}
+}
 async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
-  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🏪 Lojas</h3>
-    <p class="muted">Aprovar loja nova, comissão, cardápio e abrir/fechar o SENSHI ficam aqui dentro.</p>
-    <button class="btn" onclick="tab('lojas')">🏪 Abrir Lojas</button></div>
-  <div class="card"><h3>🔑 Trocar senha do ADM</h3>
+  const opcao=(id,nome)=>`<button class="btn ghost" style="margin:4px 18px 10px;width:calc(100% - 36px);font-size:19px;padding:18px;text-align:left" onclick="toggleConfig('${id}')">${nome}</button><div id="cfg-${id}" style="display:none">`;
+  $('view').innerHTML=`${backBtn()}<h2>⚙️ Config</h2>`
+  +opcao('lojas','🏪 Lojas')+'</div>'
+  +opcao('senha','🔑 Trocar senha do ADM')+`<div class="card">
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
-    <button class="btn" onclick="changePw()">Trocar</button></div>
-  <div class="card"><h3>🛵 Comissão da entrega</h3>
-    <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador. Vale pros próximos pedidos.</p>
+    <button class="btn" onclick="changePw()">Trocar</button></div></div>`
+  +opcao('entrega','🛵 Comissão da entrega')+`<div class="card">
+    <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador.</p>
     <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
-    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div>
-  <div class="card"><h3>Links</h3><p class="muted">
+    <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div></div>`
+  +opcao('links','🔗 Links')+`<div class="card"><p class="muted">
     Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entrega Coruripe Food: <a href="/entregador">/entregador</a><br>
-    Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div>`;
+    Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div></div>`;
 }
 async function saveDeliveryPct(){
   const deliveryCommissionPct=parseFloat($('c_deliv').value.replace(',','.'));
