@@ -1211,7 +1211,8 @@ app.patch('/api/panel/store/open', needStoreOrAdmin, async (req, res) => {
   if (s.pendingOwner && open === true)
     return res.status(403).json({ error: 'loja aguardando ativação pelo dono do app' });
   if (open === null) s.manualOverride = null;
-  else { s.manualOverride = open; s.open = open; }
+  else { s.manualOverride = open; s.open = open;
+    if (s.id === OWNER_STORE_ID) { if (open) openCashRegister(s.id, 0); else closeCashRegister(s.id); } }
   await save();
   res.json(publicStore(s));
 });
