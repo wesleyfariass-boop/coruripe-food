@@ -27,8 +27,8 @@ async function viewLojas(){
   stores=await api('/api/admin/stores');
   const pending=stores.filter(s=>s.pendingOwner);
   const active=stores.filter(s=>!s.pendingOwner);
-  const card=(s,sec='')=>`<div class="card">
-      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
+  const card=(s,sec='')=>`<div class="card"${s.id==='senshi'?' onclick="tab(\'pedidos\')" style="cursor:pointer"':''}>
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.id==='senshi'?' <span class="badge">TOCA PRA ABRIR PEDIDOS E CAIXA</span>':''}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • ${s.ratingCount>0?'★ '+String(s.rating).replace('.',',')+' ('+s.ratingCount+' avaliações)':'sem avaliações ainda'}${s.topRated?' • ⭐ mais bem avaliada':''} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
@@ -45,9 +45,9 @@ async function viewLojas(){
       <div class="row">
         ${s.pendingOwner?`<button class="btn small" onclick="activateStore('${s.id}')">✅ Aprovar e ativar</button>`:''}
         ${s.whatsapp?`<a href="https://wa.me/${esc(s.whatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do dono</button></a>`:''}
-        ${adminEditable(s)?`<button class="btn small ghost" onclick="editStore('${s.id}')">Editar</button>`:''}
-        <button class="btn small ghost" onclick="viewItems('${s.id}')">${adminEditable(s)?'Cardápio':'Ver cardápio'}</button>
-        ${s.id==='senshi'&&!s.pendingOwner?`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
+        ${adminEditable(s)?`<button class="btn small ghost" onclick="event.stopPropagation();editStore('${s.id}')">Editar</button>`:''}
+        <button class="btn small ghost" onclick="event.stopPropagation();viewItems('${s.id}')">${adminEditable(s)?'Cardápio':'Ver cardápio'}</button>
+        ${s.id==='senshi'&&!s.pendingOwner?`<button class="btn small ghost" onclick="event.stopPropagation();toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${sec}${s.id}"></div></div>`;
   $('view').innerHTML=`<button class="back" onclick="tab('config')">← Config</button>
@@ -184,6 +184,13 @@ async function viewPedidos(){
           <label>Valor inicial em dinheiro (troco)</label>
           <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
           <button class="btn" style="background:#16a34a" onclick="openCashAdmin()">Abrir caixa</button>`)
+      +`<h4>📊 Relatórios do SENSHI</h4>
+        <div style="display:flex;gap:8px">
+          <button class="btn small ghost" style="flex:1" onclick="loadReport('dia')">Dia</button>
+          <button class="btn small ghost" style="flex:1" onclick="loadReport('semana')">Semana</button>
+          <button class="btn small ghost" style="flex:1" onclick="loadReport('mes')">Mês</button>
+          <button class="btn small ghost" style="flex:1" onclick="loadReport('ano')">Ano</button>
+        </div><div id="reportbox"><p class="muted">Toca num período pra ver quanto vendeu.</p></div>`
       +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
@@ -214,6 +221,11 @@ async function closeCashAdmin(){
   if(!confirm('Fechar o caixa de hoje? Salva o relatório e fecha o SENSHI no app.'))return;
   try{await api('/api/panel/cash/close',{method:'POST',body:JSON.stringify({storeId:'senshi'})});
     toast('🧾 Caixa fechado e relatório salvo.');viewPedidos();
+  }catch(e){toastError(e);}}
+async function loadReport(period){
+  try{const d=await api('/api/admin/commission?period='+period);
+    const r=(d.rows||[]).find(x=>x.storeId==='senshi')||{orders:0,sales:0};
+    $('reportbox').innerHTML=`<div class="line"><span>${esc(d.label||period)}</span><span><b>${brl(r.sales||0)}</b> • ${r.orders||0} pedidos</span></div>`;
   }catch(e){toastError(e);}}
 let commissionPeriod='mes';
 async function viewComissao(period=commissionPeriod){
