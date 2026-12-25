@@ -261,32 +261,50 @@ if (process.env.DATABASE_URL) {
     ssl: /supabase|neon|railway|render/i.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined });
 }
 let state = null;
+function normalizeState() {
+  let dirty = false;
+  if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
+  if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
+  if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
+  if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
+  if (state.settings.deliveryCommissionPct === undefined) {
+    state.settings.deliveryCommissionPct = 20; dirty = true; }
+  if (state.settings.adPriceHour === undefined) {
+    state.settings.adPriceHour = 5; dirty = true; }
+  if (state.settings.adPriceDay === undefined) {
+    state.settings.adPriceDay = 30; dirty = true; }
+  dirty = migrateShowcaseStores(state) || dirty;
+  dirty = migrateItalianBox(state) || dirty;
+  // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
+  if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
+    state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
+  }
+  return dirty;
+}
 async function initDb() {
   if (state) return state;
   if (pool) {
     await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
     const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
     if (rows.length) { state = rows[0].data;
-      let dirty = false;
-      if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
-      if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
-      if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
-      if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
-      if (state.settings.deliveryCommissionPct === undefined) {
-        state.settings.deliveryCommissionPct = 20; dirty = true; }
-      if (state.settings.adPriceHour === undefined) {
-        state.settings.adPriceHour = 5; dirty = true; }
-      if (state.settings.adPriceDay === undefined) {
-        state.settings.adPriceDay = 30; dirty = true; }
-      dirty = migrateShowcaseStores(state) || dirty;
-      dirty = migrateItalianBox(state) || dirty;
-      // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
-      if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
-        state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
-      }
-      if (dirty) await save(); }
+      if (normalizeState()) await save(); }
     else { state = seedState(); await save(); }
   } else state = seedState();
+  return state;
+}
+/* A Vercel roda várias instâncias, cada uma com seu `state` em memória.
+   Sem recarregar, uma instância velha salva o JSON inteiro por cima e
+   apaga o que outra acabou de gravar (pedido feito sumia do ADM e o
+   cliente via "Não consegui carregar o pedido", 2026-12-25).
+   Por isso toda requisição /api relê o estado do banco antes de agir. */
+async function reloadState() {
+  if (!pool) return initDb();
+  if (!state) return initDb();
+  const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
+  if (rows.length) {
+    state = rows[0].data;
+    if (normalizeState()) await save();
+  }
   return state;
 }
 async function save() {
@@ -294,7 +312,7 @@ async function save() {
   await pool.query('INSERT INTO cf_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
     [JSON.stringify(state)]);
 }
-const ready = async (req, res, next) => { try { await initDb(); next(); } catch (e) { res.status(500).json({ error: 'banco indisponível' }); } };
+const ready = async (req, res, next) => { try { await reloadState(); next(); } catch (e) { res.status(500).json({ error: 'banco indisponível' }); } };
 app.use('/api', ready);
 
 // ---------- auth ----------
