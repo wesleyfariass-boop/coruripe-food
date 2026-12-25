@@ -145,6 +145,32 @@ async function refreshBalance(){
     if(myStore)myStore.commissionBalance=s.commissionBalance;
     renderBalance(s.commissionBalance);}catch(e){/* mantém o que está na tela */}
 }
+/* Caixa do dia + relatórios salvos (fechar caixa fecha a loja). */
+async function loadCash(){
+  try{const d=await api('/api/panel/cash');const t=d.today;
+  const line=(l,v)=>`<div class="line"><span>${l}</span><span>${v}</span></div>`;
+  $('cashbox').innerHTML=
+    line('Pedidos de hoje',t.orders)
+    +line('✅ Pix ('+t.pix.count+')',brl(t.pix.total))
+    +line('💳 Cartão ('+t.card.count+')',brl(t.card.total))
+    +line('💵 Dinheiro ('+t.cash.count+')',brl(t.cash.total))
+    +line('🛵 Taxas de entrega',brl(t.deliveryFees))
+    +line('<b>Vendeu hoje</b>','<b>'+brl(t.total)+'</b>')
+    +(t.accumulatedCommission>0?line('Comissão acumulada do dinheiro',brl(t.accumulatedCommission)):'')
+    +`<button class="btn" style="background:#d92d20" onclick="closeCash()">🧾 Fechar caixa de hoje</button>
+      <p class="muted">Fechar o caixa salva o relatório de hoje e fecha a loja no app. Pra abrir de novo, usa o botão “Loja aberta” aqui em cima.</p>`
+    +(d.reports.length?'<h4>Relatórios salvos</h4>'+d.reports.map(r=>
+      line('📅 '+r.date.split('-').reverse().join('/')+' • '+r.orders+' pedidos',brl(r.total))).join(''):'');
+  }catch(e){/* mantém o que está na tela */}
+}
+async function closeCash(){
+  if(!confirm('Fechar o caixa de hoje? Salva o relatório e fecha a loja no app.'))return;
+  try{const d=await api('/api/panel/cash/close',{method:'POST',body:'{}'});
+    myStore=d.store;localStorage.setItem('cf_store',JSON.stringify(myStore));
+    renderHours();loadCash();
+    toast('🧾 Caixa fechado! Hoje vendeu '+brl(d.report.total)+' em '+d.report.orders+' pedidos.');
+  }catch(e){toast(e.message);}
+}
 async function show(){$('login').style.display='none';$('app').style.display='block';
   try{myStore=await api('/api/panel/store');
     localStorage.setItem('cf_store',JSON.stringify(myStore));}catch(e){
@@ -159,8 +185,8 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   $('pendingbox').innerHTML=myStore.pendingOwner
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (Pix, cartão ou dinheiro — a comissão do dinheiro acumula e desconta no próximo Pix/cartão). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
-  loadOrders();loadMp();loadItems();loadRatings();
-  setInterval(loadOrders,10000);
+  loadOrders();loadMp();loadItems();loadRatings();loadCash();
+  setInterval(()=>{loadOrders();loadCash();},10000);
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
   if(mpq==='erro')toast('Não conectou. Tenta de novo.');}
