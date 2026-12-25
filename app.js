@@ -90,6 +90,9 @@ function inOpeningHours(store, date) {
    depois o horário; sem horário, o botão manual antigo (open). */
 function storeOpenNow(store, date) {
   if (store.pendingOwner) return false;
+  /* Caixa igual ao ADM do SENSHI (pedido do Wesley, 2026-12-25):
+     a loja dele só recebe pedido com o caixa do dia aberto. */
+  if (store.id === 'senshi' && state && !cashRegisterToday('senshi')) return false;
   if (typeof store.manualOverride === 'boolean') return store.manualOverride;
   const scheduled = inOpeningHours(store, date);
   return scheduled === null ? !!store.open : scheduled;
@@ -222,6 +225,11 @@ function seedState() {
     ads: [], // anúncios do Wesley na home (espaço que ele vende pras lojas)
     couriers: [], // entregadores da plataforma
     ratings: [], // avaliações dos clientes (1 por pedido entregue)
+    cashReports: [],
+    /* Seed nasce com caixa do SENSHI aberto hoje (teste/demo); no banco
+       já no ar, normalizeState cria vazio e ele abre no painel. */
+    cashRegisters: [{ id: 'caixa_seed', storeId: 'senshi', date: dateMaceio(),
+      openingAmount: 0, openedAt: new Date().toISOString(), closedAt: null }],
     orderSeq: 0,
   };
 }
@@ -268,6 +276,7 @@ function normalizeState() {
   if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
   if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
   if (!Array.isArray(state.cashReports)) { state.cashReports = []; dirty = true; }
+  if (!Array.isArray(state.cashRegisters)) { state.cashRegisters = []; dirty = true; }
   if (state.settings.deliveryCommissionPct === undefined) {
     state.settings.deliveryCommissionPct = 20; dirty = true; }
   if (state.settings.adPriceHour === undefined) {
@@ -553,7 +562,8 @@ const publicStore = (s, admin, extra) => { const { passwordHash, mp: mpConn, own
     ...(admin ? { ownerName: ownerName || '', claimPassword: claimPassword || '',
       adminEditable: adminCanEditStore(s),
       commissionBalance: commissionBalance(s.id) } : {}),
-    open: storeOpenNow(s), opensAt: s.opensAt || null, closesAt: s.closesAt || null,
+    open: storeOpenNow(s), cashOpen: !!cashRegisterToday(s.id),
+    opensAt: s.opensAt || null, closesAt: s.closesAt || null,
     manualOverride: typeof s.manualOverride === 'boolean' ? s.manualOverride : null,
     scheduleOpen: inOpeningHours(s),
     mpConnected: !!(mpConn && mpConn.accessToken),
@@ -1098,24 +1108,64 @@ function cashSummary(storeId, date) {
     commission: sum(orders, (o) => (o.commissionAmount || 0) + (o.deliveryCommissionAmount || 0)),
     accumulatedCommission: commissionBalance(storeId).accumulated };
 }
+/* Registro do caixa de hoje: aberto enquanto closedAt for nulo,
+   igual ao ADM do SENSHI. */
+function cashRegisterToday(storeId) {
+  if (!state || !Array.isArray(state.cashRegisters)) return null;
+  const day = dateMaceio();
+  return [...state.cashRegisters].reverse()
+    .find((r) => r.storeId === storeId && r.date === day && !r.closedAt) || null;
+}
+function openCashRegister(storeId, openingAmount) {
+  state.cashRegisters = state.cashRegisters || [];
+  let reg = cashRegisterToday(storeId);
+  if (!reg) {
+    reg = { id: uid('caixa'), storeId, date: dateMaceio(),
+      openingAmount: money(openingAmount || 0),
+      openedAt: new Date().toISOString(), closedAt: null };
+    state.cashRegisters.push(reg);
+  }
+  return reg;
+}
+function closeCashRegister(storeId) {
+  const report = { ...cashSummary(storeId), closedAt: new Date().toISOString() };
+  state.cashReports = state.cashReports || [];
+  state.cashReports = state.cashReports.filter((r) => !(r.storeId === storeId && r.date === report.date));
+  state.cashReports.push({ id: uid('relatorio'), storeId, ...report });
+  const reg = cashRegisterToday(storeId);
+  if (reg) { reg.closedAt = report.closedAt; reg.report = report; }
+  return report;
+}
 app.get('/api/panel/cash', needStoreOrAdmin, (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const reports = (state.cashReports || []).filter((r) => r.storeId === id).slice(-30).reverse();
-  res.json({ today: cashSummary(id), open: storeOpenNow(s), reports });
+  const reg = cashRegisterToday(id);
+  res.json({ today: cashSummary(id), open: storeOpenNow(s), reports,
+    register: reg ? { open: true, openingAmount: reg.openingAmount, openedAt: reg.openedAt }
+      : { open: false } });
+});
+app.post('/api/panel/cash/open', needStoreOrAdmin, async (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
+  const openingAmount = money(String((req.body || {}).openingAmount ?? '0').replace(',', '.'));
+  if (!Number.isFinite(openingAmount) || openingAmount < 0 || openingAmount > 100000)
+    return res.status(400).json({ error: 'valor inicial inválido' });
+  const reg = openCashRegister(id, openingAmount);
+  s.open = true; s.manualOverride = true;
+  await save();
+  res.json({ register: { open: true, openingAmount: reg.openingAmount, openedAt: reg.openedAt },
+    store: publicStore(s) });
 });
 app.post('/api/panel/cash/close', needStoreOrAdmin, async (req, res) => {
   const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
   const s = findStore(id);
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   if (blockAdminEdit(req, res, s)) return;
-  state.cashReports = state.cashReports || [];
-  const report = { id: uid('caixa'), storeId: id, ...cashSummary(id),
-    closedAt: new Date().toISOString() };
-  /* Um relatório por dia: fechar de novo atualiza o do dia. */
-  state.cashReports = state.cashReports.filter((r) => !(r.storeId === id && r.date === report.date));
-  state.cashReports.push(report);
+  const report = closeCashRegister(id);
   s.open = false; s.manualOverride = false;
   await save();
   res.json({ report, store: publicStore(s) });
@@ -1621,7 +1671,12 @@ app.patch('/api/admin/stores/:id', needAdmin, async (req, res) => {
   else if (b.open !== undefined) {
     if (wasPending && b.open) { s.open = true; s.manualOverride = null; } // ativação: segue o horário
     else if (b.open === null) s.manualOverride = null; // voltar ao automático
-    else { s.open = !!b.open; s.manualOverride = !!b.open; } // abrir/fechar na mão
+    else { s.open = !!b.open; s.manualOverride = !!b.open; // abrir/fechar na mão
+      /* Botãozão do ADM abre/fecha o caixa do SENSHI junto, pra
+         abertura continuar fácil (troco inicial fica no painel /loja). */
+      if (s.id === OWNER_STORE_ID) {
+        if (b.open) openCashRegister(s.id, 0); else closeCashRegister(s.id);
+      } }
   }
   if (b.sort !== undefined) s.sort = Number(b.sort) || 10;
   if (b.password) { s.passwordHash = sha(b.password); s.mustChangePassword = false; delete s.claimPassword; }
