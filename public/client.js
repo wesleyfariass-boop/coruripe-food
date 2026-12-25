@@ -162,6 +162,19 @@ function cartTotals() {
   return { lines, count: lines.reduce((a, l) => a + l.qty, 0),
     subtotal: lines.reduce((a, l) => a + l.price * l.qty, 0) };
 }
+/* Excluir carrinho inteiro (pedido do Wesley, 2026-12-25): limpa itens,
+   cupom e o salvo no celular, fecha o checkout e volta pro cardápio. */
+function clearCart() {
+  if (!Object.keys(cart.items).length) return;
+  if (!confirm('Excluir o carrinho inteiro?')) return;
+  cart = { storeId: null, items: {} };
+  localStorage.removeItem('cf_cart');
+  appliedCoupon = null;
+  closeSheet();
+  renderCartbar();
+  if (current) renderMenu();
+  toast('Carrinho excluído.');
+}
 function renderCartbar() {
   const { count, subtotal } = cartTotals();
   const bar = $('cartbar');
@@ -268,6 +281,7 @@ function openCheckout(keep) {
   $('sheetbox').innerHTML = `<button class="back" onclick="backToMenu()" aria-label="Voltar para o cardápio">← Cardápio</button>
     <h2 style="margin:0 0 10px">Seu pedido — ${esc(store.name)}</h2>
     ${lines.map((l) => `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+    <button class="btn ghost" style="color:#d92d20" onclick="clearCart()">🗑️ Excluir carrinho</button>
     <div class="line"><span>Subtotal</span><span>${brl(subtotal)}</span></div>
     <div class="line" id="discountline"></div>
     <div class="line" id="feeline"><span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span></div>
