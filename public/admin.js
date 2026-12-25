@@ -51,10 +51,6 @@ async function lojasHtml(){
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${sec}${s.id}"></div></div>`;
   return `
-    ${(()=>{const minha=stores.find(s=>s.id==='senshi');return minha?`<div class="card" style="text-align:center">
-      <h3 style="margin:0 0 6px">🍣 SENSHI — ${minha.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
-      <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar Loja':'Abrir Loja'}</button>
-    </div>`:'';})()}
     <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
     ${showCreate?`<div class="card"><button class="back" onclick="showCreate=false;viewLojas()" aria-label="Voltar para a lista de lojas">← Voltar</button><h3>Cadastrar loja nova</h3>
     <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
@@ -112,7 +108,7 @@ async function saveStore(id){
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toastError(e);}
 }
-async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA no app!':'🔴 Loja FECHADA no app.');viewLojas();}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');tab(currentTab);}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
@@ -170,7 +166,10 @@ async function viewPedidos(){
   orders=adminOrders;
   let caixa='';
   if(cash){const t=cash.today,reg=cash.register||{open:false};
-    caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
+    caixa=`<div class="card" style="text-align:center">
+      <h3 style="margin:0 0 6px">🍣 SENSHI — ${cash.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
+      <button class="btn" style="font-size:22px;padding:20px;${cash.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!cash.open})">${cash.open?'Fechar Loja':'Abrir Loja'}</button>
+    </div><h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
       <div style="display:flex;gap:10px;margin:10px 0">
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Vendido hoje</div><b style="font-size:26px">${brl(t.total)}</b></div>
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Pedidos hoje</div><b style="font-size:26px">${t.orders}</b></div></div>`
@@ -411,7 +410,7 @@ async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
   const opcao=(id,nome)=>`<button class="btn ghost" style="margin:4px 18px 10px;width:calc(100% - 36px);font-size:19px;padding:18px;text-align:left" onclick="toggleConfig('${id}')">${nome}</button><div id="cfg-${id}" style="display:none">`;
   $('view').innerHTML=`${backBtn()}<h2>⚙️ Config</h2>`
-  +opcao('lojas','🏪 Abrir Lojas')+'</div>'
+  +opcao('lojas','🏪 Lojas')+'</div>'
   +opcao('senha','🔑 Trocar senha do ADM')+`<div class="card">
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
