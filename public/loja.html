@@ -15,13 +15,21 @@
   <div class="card"><h3 id="storename"></h3>
   <p class="muted" id="open_status"></p>
   <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label>
-  <p class="muted">Esse botão manda mais que o horário: fechou na mão, fica fechada até você abrir de novo. Abriu na mão fora do horário, recebe pedido do mesmo jeito.</p></div>
+</div>
   <div id="alertbox"></div>
   <div id="claimbox"></div>
   <div id="pendingbox"></div>
   <div id="balancebox"></div>
+  <div style="display:flex;gap:10px;margin:14px 0">
+    <button class="btn" id="tabbtn-pedidos" style="flex:1" onclick="showTab('pedidos')">🧾<br>Pedidos</button>
+    <button class="btn ghost" id="tabbtn-cardapio" style="flex:1" onclick="showTab('cardapio')">🍽️<br>Cardápio</button>
+    <button class="btn ghost" id="tabbtn-config" style="flex:1" onclick="showTab('config')">⚙️<br>Config</button>
+  </div>
+  <div id="tab-pedidos">
   <h2>Caixa de hoje</h2><div class="card"><h3>Caixa do dia</h3><div id="cashbox"><p class="muted">Carregando…</p></div></div>
   <h2>📥 Pedidos recebidos</h2><div id="orders"></div>
+  </div>
+  <div id="tab-config" style="display:none">
   <div class="card"><h3>🏪 Dados da loja</h3>
     <label>Seu nome (dono da loja)</label><input id="p_owner" placeholder="Seu nome">
     <label>WhatsApp da loja (com DDD)</label><input id="p_whats" inputmode="tel" placeholder="82 99999-9999">
@@ -45,6 +53,9 @@
       <button class="btn small ghost" onclick="clearHours()">Sem horário (abrir/fechar na mão)</button>
     </div></div>
   <div class="card"><h3>💳 Mercado Pago</h3><div id="mpbox"><p class="muted">Conferindo…</p></div></div>
+  <div class="card"><h3>⭐ Avaliações da sua loja</h3><div id="ratingsbox"><p class="muted">Carregando…</p></div></div>
+  </div>
+  <div id="tab-cardapio" style="display:none">
   <div class="card"><h3>🍽️ Meu cardápio</h3>
     <label>Nome do item</label><input id="i_name" placeholder="Ex.: Pizza grande calabresa">
     <label>Descrição</label><input id="i_desc" placeholder="O que vem nele">
@@ -53,7 +64,7 @@
     <label>Foto (link da imagem, opcional)</label><input id="i_img" placeholder="https://...">
     <button class="btn" onclick="createItem()">Adicionar item</button>
     <div id="items"></div></div>
-  <div class="card"><h3>⭐ Avaliações da sua loja</h3><div id="ratingsbox"><p class="muted">Carregando…</p></div></div>
+  </div></div>
 </div>
 <div class="toast" id="toast"></div>
 <div class="neworder" id="neworder"><div class="box">

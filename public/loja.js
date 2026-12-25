@@ -1,5 +1,12 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
+function showTab(name){
+  for(const t of ['pedidos','cardapio','config']){
+    $('tab-'+t).style.display=t===name?'':'none';
+    $('tabbtn-'+t).className='btn'+(t===name?'':' ghost');
+  }
+  window.scrollTo(0,0);
+}
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_store_token') || '';
