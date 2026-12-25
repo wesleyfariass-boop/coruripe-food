@@ -267,6 +267,7 @@ function normalizeState() {
   if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
   if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
   if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
+  if (!Array.isArray(state.cashReports)) { state.cashReports = []; dirty = true; }
   if (state.settings.deliveryCommissionPct === undefined) {
     state.settings.deliveryCommissionPct = 20; dirty = true; }
   if (state.settings.adPriceHour === undefined) {
@@ -1070,6 +1071,55 @@ app.post('/api/store/login', (req, res) => {
 });
 
 // ---------- painel da loja / pedidos ----------
+/* Caixa do dia da loja (pedido do Wesley, 2026-12-25): resumo dos
+   pedidos de hoje (fuso America/Maceio) por forma de pagamento e
+   fechamento que salva o relatório do dia e fecha a loja. Pedido
+   recusado, pagamento recusado/estornado e Pix/cartão aguardando
+   não entram na venda. */
+function dateMaceio(date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Maceio',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(date || new Date());
+}
+function cashSummary(storeId, date) {
+  const day = date || dateMaceio();
+  const orders = state.orders.filter((o) => o.storeId === storeId
+    && dateMaceio(new Date(o.createdAt)) === day
+    && o.status !== 'recusado'
+    && !['pagamento_recusado', 'estornado', 'aguardando_pix', 'aguardando_cartao'].includes(o.paymentStatus));
+  const sum = (list, f) => money(list.reduce((a, o) => a + f(o), 0));
+  const byPay = (p) => orders.filter((o) => o.payment === p);
+  return { date: day, orders: orders.length,
+    total: sum(orders, (o) => o.total),
+    itemsTotal: sum(orders, (o) => (o.subtotal || 0) - (o.discount || 0)),
+    deliveryFees: sum(orders, (o) => o.deliveryFee || 0),
+    pix: { count: byPay('pix').length, total: sum(byPay('pix'), (o) => o.total) },
+    card: { count: byPay('cartao_credito').length, total: sum(byPay('cartao_credito'), (o) => o.total) },
+    cash: { count: byPay('dinheiro').length, total: sum(byPay('dinheiro'), (o) => o.total) },
+    commission: sum(orders, (o) => (o.commissionAmount || 0) + (o.deliveryCommissionAmount || 0)),
+    accumulatedCommission: commissionBalance(storeId).accumulated };
+}
+app.get('/api/panel/cash', needStoreOrAdmin, (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : req.query.storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  const reports = (state.cashReports || []).filter((r) => r.storeId === id).slice(-30).reverse();
+  res.json({ today: cashSummary(id), open: storeOpenNow(s), reports });
+});
+app.post('/api/panel/cash/close', needStoreOrAdmin, async (req, res) => {
+  const id = req.auth.role === 'store' ? req.auth.storeId : (req.body || {}).storeId;
+  const s = findStore(id);
+  if (!s) return res.status(404).json({ error: 'loja não encontrada' });
+  if (blockAdminEdit(req, res, s)) return;
+  state.cashReports = state.cashReports || [];
+  const report = { id: uid('caixa'), storeId: id, ...cashSummary(id),
+    closedAt: new Date().toISOString() };
+  /* Um relatório por dia: fechar de novo atualiza o do dia. */
+  state.cashReports = state.cashReports.filter((r) => !(r.storeId === id && r.date === report.date));
+  state.cashReports.push(report);
+  s.open = false; s.manualOverride = false;
+  await save();
+  res.json({ report, store: publicStore(s) });
+});
 app.get('/api/panel/orders', needStoreOrAdmin, (req, res) => {
   let orders = [...state.orders].reverse();
   if (req.auth.role === 'store') orders = orders.filter((o) => o.storeId === req.auth.storeId);
