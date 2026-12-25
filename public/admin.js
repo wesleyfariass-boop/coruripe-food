@@ -411,7 +411,7 @@ async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
   const opcao=(id,nome)=>`<button class="btn ghost" style="margin:4px 18px 10px;width:calc(100% - 36px);font-size:19px;padding:18px;text-align:left" onclick="toggleConfig('${id}')">${nome}</button><div id="cfg-${id}" style="display:none">`;
   $('view').innerHTML=`${backBtn()}<h2>⚙️ Config</h2>`
-  +opcao('lojas','🏪 Lojas')+'</div>'
+  +opcao('lojas','🏪 Abrir Lojas')+'</div>'
   +opcao('senha','🔑 Trocar senha do ADM')+`<div class="card">
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
