@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_admin_token') || '';
-let stores = [], currentTab = 'lojas', adminOrders = [];
+let stores = [], currentTab = 'pedidos', adminOrders = [];
 function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
 const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
@@ -17,7 +17,7 @@ async function login(){try{const d=await api('/api/admin/login',{method:'POST',b
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
   stores=await api('/api/admin/stores');tab(currentTab);}
-const backBtn=()=>`<button class="back" onclick="tab('lojas')" aria-label="Voltar para Lojas">← Lojas</button>`;
+const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
@@ -50,7 +50,7 @@ async function viewLojas(){
         ${s.id==='senshi'&&!s.pendingOwner?`<button class="btn small ghost" onclick="toggleStore('${s.id}',${!s.open})">${s.open?'Fechar':'Abrir'}</button>`:''}
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${sec}${s.id}"></div></div>`;
-  $('view').innerHTML=`
+  $('view').innerHTML=`<button class="back" onclick="tab('config')">← Config</button>
     ${(()=>{const minha=stores.find(s=>s.id==='senshi');return minha?`<div class="card" style="text-align:center">
       <h3 style="margin:0 0 6px">🍣 SENSHI — ${minha.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
       <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar o SENSHI':'Abrir o SENSHI'}</button>
@@ -387,7 +387,10 @@ async function courierPayoutAll(id,name,pending){
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
 async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
-  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🔑 Trocar senha do ADM</h3>
+  $('view').innerHTML=`${backBtn()}<div class="card"><h3>🏪 Lojas</h3>
+    <p class="muted">Aprovar loja nova, comissão, cardápio e abrir/fechar o SENSHI ficam aqui dentro.</p>
+    <button class="btn" onclick="tab('lojas')">🏪 Abrir Lojas</button></div>
+  <div class="card"><h3>🔑 Trocar senha do ADM</h3>
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
     <button class="btn" onclick="changePw()">Trocar</button></div>
