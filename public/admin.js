@@ -163,9 +163,30 @@ async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
   await api('/api/admin/items/'+id,{method:'DELETE'});viewItems(storeId);}
 
 async function viewPedidos(){
-  const orders=await api('/api/panel/orders');
+  const [orders,cash]=await Promise.all([api('/api/panel/orders'),
+    api('/api/panel/cash?storeId=senshi').catch(()=>null)]);
   adminOrders=orders;
-  $('view').innerHTML=backBtn()+'<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  let caixa='';
+  if(cash){const t=cash.today,reg=cash.register||{open:false};
+    caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
+      <div style="display:flex;gap:10px;margin:10px 0">
+        <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Vendido hoje</div><b style="font-size:26px">${brl(t.total)}</b></div>
+        <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Pedidos hoje</div><b style="font-size:26px">${t.orders}</b></div></div>`
+      +(reg.open
+        ?`<p><b>Caixa aberto</b> desde ${new Date(reg.openedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} • troco inicial ${brl(reg.openingAmount||0)}. A loja recebe pedidos.</p>
+          <div class="line"><span>✅ Pix (${t.pix.count})</span><span>${brl(t.pix.total)}</span></div>
+          <div class="line"><span>💳 Cartão (${t.card.count})</span><span>${brl(t.card.total)}</span></div>
+          <div class="line"><span>💵 Dinheiro (${t.cash.count})</span><span>${brl(t.cash.total)}</span></div>
+          <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>
+          <button class="btn" style="background:#d92d20" onclick="closeCashAdmin()">Fechar caixa</button>`
+        :`<p><b>Caixa fechado.</b> Abra o caixa para a loja receber pedidos.</p>
+          <label>Valor inicial em dinheiro (troco)</label>
+          <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
+          <button class="btn" style="background:#16a34a" onclick="openCashAdmin()">Abrir caixa</button>`)
+      +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
+        `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
+      +'</div>';}
+  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
@@ -183,6 +204,16 @@ async function viewPedidos(){
     <div class="row"><button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
+async function openCashAdmin(){
+  try{await api('/api/panel/cash/open',{method:'POST',
+    body:JSON.stringify({storeId:'senshi',openingAmount:($('cash_opening')||{}).value||'0'})});
+    toast('🟢 Caixa aberto! SENSHI recebendo pedidos.');viewPedidos();
+  }catch(e){toastError(e);}}
+async function closeCashAdmin(){
+  if(!confirm('Fechar o caixa de hoje? Salva o relatório e fecha o SENSHI no app.'))return;
+  try{await api('/api/panel/cash/close',{method:'POST',body:JSON.stringify({storeId:'senshi'})});
+    toast('🧾 Caixa fechado e relatório salvo.');viewPedidos();
+  }catch(e){toastError(e);}}
 let commissionPeriod='mes';
 async function viewComissao(period=commissionPeriod){
   commissionPeriod=period;
