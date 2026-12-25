@@ -167,10 +167,10 @@ async function loadCash(){
       +line('🛵 Taxas de entrega',brl(t.deliveryFees))
       +(t.accumulatedCommission>0?line('Comissão acumulada do dinheiro',brl(t.accumulatedCommission)):'')
       +`<button class="btn" style="background:#d92d20" onclick="closeCash()">Fechar caixa</button>`
-    : `<p><b>Caixa fechado.</b> Abra o caixa para a loja receber pedidos.</p>
+    : `<p><b>Caixa fechado.</b> Toca em Abrir Loja que o caixa abre junto, automático.</p>
       <label>Valor inicial em dinheiro (troco)</label>
       <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
-      <button class="btn" style="background:#16a34a" onclick="openCash()">Abrir caixa</button>`)
+      <button class="btn" style="background:#16a34a" onclick="openCash()">Abrir Loja</button>`)
     +(d.reports.length?'<h4>Fechamentos anteriores</h4>'+d.reports.map(r=>
       line('📅 '+r.date.split('-').reverse().join('/')+' • '+r.orders+' pedidos',brl(r.total))).join(''):'');
   }catch(e){/* mantém o que está na tela */}

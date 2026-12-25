@@ -53,7 +53,7 @@ async function lojasHtml(){
   return `
     ${(()=>{const minha=stores.find(s=>s.id==='senshi');return minha?`<div class="card" style="text-align:center">
       <h3 style="margin:0 0 6px">🍣 SENSHI — ${minha.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
-      <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar o SENSHI':'Abrir o SENSHI'}</button>
+      <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar Loja':'Abrir Loja'}</button>
     </div>`:'';})()}
     <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
     ${showCreate?`<div class="card"><button class="back" onclick="showCreate=false;viewLojas()" aria-label="Voltar para a lista de lojas">← Voltar</button><h3>Cadastrar loja nova</h3>
@@ -181,10 +181,10 @@ async function viewPedidos(){
           <div class="line"><span>💵 Dinheiro (${t.cash.count})</span><span>${brl(t.cash.total)}</span></div>
           <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>
           <button class="btn" style="background:#d92d20" onclick="closeCashAdmin()">Fechar caixa</button>`
-        :`<p><b>Caixa fechado.</b> Abra o caixa para a loja receber pedidos.</p>
+        :`<p><b>Caixa fechado.</b> Toca em Abrir Loja que o caixa abre junto, automático.</p>
           <label>Valor inicial em dinheiro (troco)</label>
           <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
-          <button class="btn" style="background:#16a34a" onclick="openCashAdmin()">Abrir caixa</button>`)
+          <button class="btn" style="background:#16a34a" onclick="openCashAdmin()">Abrir Loja</button>`)
       +`<h4>📊 Relatórios do SENSHI</h4>
         <div style="display:flex;gap:8px">
           <button class="btn small ghost" style="flex:1" onclick="loadReport('dia')">Dia</button>
