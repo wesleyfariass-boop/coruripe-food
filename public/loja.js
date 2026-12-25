@@ -147,21 +147,33 @@ async function refreshBalance(){
 }
 /* Caixa do dia + relatórios salvos (fechar caixa fecha a loja). */
 async function loadCash(){
-  try{const d=await api('/api/panel/cash');const t=d.today;
+  try{const d=await api('/api/panel/cash');const t=d.today;const reg=d.register||{open:false};
   const line=(l,v)=>`<div class="line"><span>${l}</span><span>${v}</span></div>`;
-  $('cashbox').innerHTML=
-    line('Pedidos de hoje',t.orders)
-    +line('✅ Pix ('+t.pix.count+')',brl(t.pix.total))
-    +line('💳 Cartão ('+t.card.count+')',brl(t.card.total))
-    +line('💵 Dinheiro ('+t.cash.count+')',brl(t.cash.total))
-    +line('🛵 Taxas de entrega',brl(t.deliveryFees))
-    +line('<b>Vendeu hoje</b>','<b>'+brl(t.total)+'</b>')
-    +(t.accumulatedCommission>0?line('Comissão acumulada do dinheiro',brl(t.accumulatedCommission)):'')
-    +`<button class="btn" style="background:#d92d20" onclick="closeCash()">🧾 Fechar caixa de hoje</button>
-      <p class="muted">Fechar o caixa salva o relatório de hoje e fecha a loja no app. Pra abrir de novo, usa o botão “Loja aberta” aqui em cima.</p>`
-    +(d.reports.length?'<h4>Relatórios salvos</h4>'+d.reports.map(r=>
+  const cards=`<div style="display:flex;gap:10px;margin:10px 0">
+      <div style="flex:1;background:#f3efe8;border-radius:16px;padding:14px"><div class="muted">Vendido hoje</div><b style="font-size:26px">${brl(t.total)}</b></div>
+      <div style="flex:1;background:#f3efe8;border-radius:16px;padding:14px"><div class="muted">Pedidos hoje</div><b style="font-size:26px">${t.orders}</b></div></div>`;
+  $('cashbox').innerHTML=cards+(reg.open
+    ? `<p><b>Caixa aberto</b> desde ${new Date(reg.openedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} • troco inicial ${brl(reg.openingAmount||0)}. A loja recebe pedidos.</p>`
+      +line('✅ Pix ('+t.pix.count+')',brl(t.pix.total))
+      +line('💳 Cartão ('+t.card.count+')',brl(t.card.total))
+      +line('💵 Dinheiro ('+t.cash.count+')',brl(t.cash.total))
+      +line('🛵 Taxas de entrega',brl(t.deliveryFees))
+      +(t.accumulatedCommission>0?line('Comissão acumulada do dinheiro',brl(t.accumulatedCommission)):'')
+      +`<button class="btn" style="background:#d92d20" onclick="closeCash()">Fechar caixa</button>`
+    : `<p><b>Caixa fechado.</b> Abra o caixa para a loja receber pedidos.</p>
+      <label>Valor inicial em dinheiro (troco)</label>
+      <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
+      <button class="btn" style="background:#16a34a" onclick="openCash()">Abrir caixa</button>`)
+    +(d.reports.length?'<h4>Fechamentos anteriores</h4>'+d.reports.map(r=>
       line('📅 '+r.date.split('-').reverse().join('/')+' • '+r.orders+' pedidos',brl(r.total))).join(''):'');
   }catch(e){/* mantém o que está na tela */}
+}
+async function openCash(){
+  try{const v=($('cash_opening')||{}).value||'0';
+    const d=await api('/api/panel/cash/open',{method:'POST',body:JSON.stringify({openingAmount:v})});
+    myStore=d.store;localStorage.setItem('cf_store',JSON.stringify(myStore));
+    renderHours();loadCash();toast('🟢 Caixa aberto! Loja recebendo pedidos.');
+  }catch(e){toast(e.message);}
 }
 async function closeCash(){
   if(!confirm('Fechar o caixa de hoje? Salva o relatório e fecha a loja no app.'))return;
