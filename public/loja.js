@@ -166,7 +166,6 @@ async function loadCash(){
       +line('💵 Dinheiro ('+t.cash.count+')',brl(t.cash.total))
       +line('🛵 Taxas de entrega',brl(t.deliveryFees))
       +(t.accumulatedCommission>0?line('Comissão acumulada do dinheiro',brl(t.accumulatedCommission)):'')
-      +`<button class="btn" style="background:#d92d20" onclick="closeCash()">Fechar caixa</button>`
     : `<p><b>Caixa fechado.</b> Toca em Abrir Loja que o caixa abre junto, automático.</p>
       <label>Valor inicial em dinheiro (troco)</label>
       <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">

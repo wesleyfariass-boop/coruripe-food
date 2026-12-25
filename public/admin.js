@@ -16,7 +16,7 @@ async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-T
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
-  stores=await api('/api/admin/stores');tab(currentTab);}
+  stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);}
 const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
@@ -108,7 +108,12 @@ async function saveStore(id){
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toastError(e);}
 }
-async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');tab(currentTab);}
+function renderOpenToggle(){const el=$('open_toggle');if(!el)return;const m=stores.find(x=>x.id==='senshi');
+  if(!m||!token){el.innerHTML='';return;}
+  el.innerHTML=`<button onclick="toggleStore('senshi',${!m.open})" aria-label="${m.open?'Fechar Loja':'Abrir Loja'}"
+    style="border:0;cursor:pointer;display:flex;align-items:center;gap:8px;border-radius:999px;padding:8px 16px 8px 8px;font-weight:800;font-size:15px;color:#fff;background:${m.open?'#22b573':'#d92d20'}">
+    <span style="width:26px;height:26px;border-radius:50%;background:#fff;display:inline-block;${m.open?'':'order:2'}"></span>${m.open?'ABERTA':'FECHADA'}</button>`;}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
@@ -166,10 +171,7 @@ async function viewPedidos(){
   orders=adminOrders;
   let caixa='';
   if(cash){const t=cash.today,reg=cash.register||{open:false};
-    caixa=`<div class="card" style="text-align:center">
-      <h3 style="margin:0 0 6px">🍣 SENSHI — ${cash.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
-      <button class="btn" style="font-size:22px;padding:20px;${cash.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!cash.open})">${cash.open?'Fechar Loja':'Abrir Loja'}</button>
-    </div><h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
+    caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
       <div style="display:flex;gap:10px;margin:10px 0">
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Vendido hoje</div><b style="font-size:26px">${brl(t.total)}</b></div>
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Pedidos hoje</div><b style="font-size:26px">${t.orders}</b></div></div>`
@@ -178,8 +180,7 @@ async function viewPedidos(){
           <div class="line"><span>✅ Pix (${t.pix.count})</span><span>${brl(t.pix.total)}</span></div>
           <div class="line"><span>💳 Cartão (${t.card.count})</span><span>${brl(t.card.total)}</span></div>
           <div class="line"><span>💵 Dinheiro (${t.cash.count})</span><span>${brl(t.cash.total)}</span></div>
-          <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>
-          <button class="btn" style="background:#d92d20" onclick="closeCashAdmin()">Fechar caixa</button>`
+          <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>`
         :`<p><b>Caixa fechado.</b> Toca em Abrir Loja que o caixa abre junto, automático.</p>
           <label>Valor inicial em dinheiro (troco)</label>
           <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
