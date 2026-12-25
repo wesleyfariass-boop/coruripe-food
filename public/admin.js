@@ -163,9 +163,10 @@ async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
   await api('/api/admin/items/'+id,{method:'DELETE'});viewItems(storeId);}
 
 async function viewPedidos(){
-  const [orders,cash]=await Promise.all([api('/api/panel/orders'),
+  let [orders,cash]=await Promise.all([api('/api/panel/orders'),
     api('/api/panel/cash?storeId=senshi').catch(()=>null)]);
-  adminOrders=orders;
+  adminOrders=orders.filter(o=>o.storeId==='senshi');
+  orders=adminOrders;
   let caixa='';
   if(cash){const t=cash.today,reg=cash.register||{open:false};
     caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
@@ -186,7 +187,7 @@ async function viewPedidos(){
       +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
-  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos de todas as lojas</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
