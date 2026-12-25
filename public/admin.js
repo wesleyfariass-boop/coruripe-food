@@ -51,6 +51,10 @@ async function viewLojas(){
         ${s.id!=='senshi'?`<button class="btn small red" onclick="deleteStore('${s.id}','${esc(s.name)}')">Apagar</button>`:''}
       </div><div id="edit-${sec}${s.id}"></div></div>`;
   $('view').innerHTML=`
+    ${(()=>{const minha=stores.find(s=>s.id==='senshi');return minha?`<div class="card" style="text-align:center">
+      <h3 style="margin:0 0 6px">🍣 SENSHI — ${minha.open?'🟢 ABERTA agora':'🔴 FECHADA agora'}</h3>
+      <button class="btn" style="font-size:22px;padding:20px;${minha.open?'background:#d92d20':''}" onclick="toggleStore('senshi',${!minha.open})">${minha.open?'Fechar o SENSHI':'Abrir o SENSHI'}</button>
+    </div>`:'';})()}
     <button class="btn" style="margin:4px 18px 12px;width:calc(100% - 36px);font-size:19px;padding:18px" onclick="showCreate=!showCreate;viewLojas()">➕ Cadastrar loja</button>
     ${showCreate?`<div class="card"><button class="back" onclick="showCreate=false;viewLojas()" aria-label="Voltar para a lista de lojas">← Voltar</button><h3>Cadastrar loja nova</h3>
     <label>Nome da loja</label><input id="n_name" placeholder="Ex.: Pizzaria do Centro">
@@ -107,7 +111,7 @@ async function saveStore(id){
   if(b.opensAt&&b.opensAt===b.closesAt)return toast('O horário de abrir e de fechar não pode ser igual.');
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify(b)});toast('Salvo!');viewLojas();}catch(e){toastError(e);}
 }
-async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});viewLojas();}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA no app!':'🔴 Loja FECHADA no app.');viewLojas();}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
