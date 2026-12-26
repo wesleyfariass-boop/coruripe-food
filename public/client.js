@@ -240,7 +240,7 @@ function refreshCheckoutTotals() {
   const { subtotal } = cartTotals();
   const bairro = $('bairro')?.value, fee = currentFee(bairro);
   const { discount, total } = checkoutTotal(subtotal, fee);
-  if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${deliveryQuote&&deliveryQuote.km!=null?String(deliveryQuote.km).replace('.',',')+' km • R$ 2,00/km':esc(bairro)})</span><span>${brl(fee)}</span>`;
+  if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${deliveryQuote&&deliveryQuote.km!=null?String(deliveryQuote.km).replace('.',',')+' km • R$ 1,50/km':esc(bairro)})</span><span>${brl(fee)}</span>`;
   if ($('discountline')) $('discountline').innerHTML = discount > 0
     ? `<span>🎟️ Cupom ${esc(appliedCoupon.code)}</span><span style="color:#1a9e54">−${brl(discount)}</span>` : '';
   if ($('totalline')) $('totalline').innerHTML = `<span>Total</span><span>${brl(total)}</span>`;
@@ -308,7 +308,7 @@ function openCheckout(keep) {
     <label>Seu WhatsApp</label><input id="cwhats" inputmode="tel" value="${esc(keep ? $('cwhats').value : saved.whatsapp || '')}" placeholder="(82) 99999-9999">
     <label>Bairro</label><select id="bairro" onchange="changeBairro()">
       ${Object.keys(bairros).map((b) => `<option ${b === bairro ? 'selected' : ''} value="${esc(b)}">${esc(b)}</option>`).join('')}</select>
-    <label>Endereço (rua, número) — entrega R$ 2,00 por km</label><input id="caddr" onchange="updateDeliveryQuote()" onblur="updateDeliveryQuote()" value="${esc(keep ? $('caddr').value : saved.address || '')}">
+    <label>Endereço (rua, número) — entrega R$ 1,50 por km</label><input id="caddr" onchange="updateDeliveryQuote()" onblur="updateDeliveryQuote()" value="${esc(keep ? $('caddr').value : saved.address || '')}">
     <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
     <label>Pagamento</label>
     <div class="pay">${[['pix','Pix'],['cartao_credito','💳 Cartão'],['dinheiro','💵 Dinheiro']].map(([p, l]) =>
