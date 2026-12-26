@@ -809,6 +809,56 @@ app.get('/api/stores/:id/menu', (req, res) => {
     items: state.items.filter((i) => i.storeId === s.id).sort((a, b) => a.sort - b.sort) });
 });
 
+
+/* Entrega por distância: R$2/km da loja até o destino, mínimo R$3.
+   Endereço -> mapa (Nominatim) -> rota de rua (OSRM). Se o mapa não
+   achar o endereço, volta pra taxa fixa do bairro (não trava o pedido). */
+const DELIVERY_PER_KM = 2, DELIVERY_MIN = 3;
+const geoCache = new Map();
+async function geocode(q){
+  const key=q.toLowerCase();
+  if(geoCache.has(key))return geoCache.get(key);
+  let out=null;
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q),
+      {headers:{'User-Agent':'coruripe-food/1.0'},signal:AbortSignal.timeout(6000)});
+    const d=await r.json();
+    if(d&&d[0])out={lat:parseFloat(d[0].lat),lon:parseFloat(d[0].lon)};
+  }catch(e){}
+  geoCache.set(key,out);return out;
+}
+async function storeCoords(store){
+  if(store.lat&&store.lon)return{lat:store.lat,lon:store.lon};
+  const q=(store.address?store.address+', ':'')+'Coruripe, Alagoas, Brasil';
+  const c=await geocode(q)||await geocode('Pindorama, Coruripe, Alagoas, Brasil');
+  if(c){store.lat=c.lat;store.lon=c.lon;}
+  return c;
+}
+async function deliveryQuote(store,address,bairro){
+  if(process.env.DELIVERY_GEOCODE==='off')return{fee:BAIRROS[bairro]??DELIVERY_MIN,km:null,byDistance:false};
+  const fallback={fee:BAIRROS[bairro]??DELIVERY_MIN,km:null,byDistance:false};
+  try{
+    const from=await storeCoords(store);
+    const to=await geocode(`${address}, ${bairro}, Coruripe, Alagoas, Brasil`)
+      ||await geocode(`${bairro}, Coruripe, Alagoas, Brasil`);
+    if(!from||!to)return fallback;
+    const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`,
+      {signal:AbortSignal.timeout(6000)});
+    const d=await r.json();
+    const meters=d&&d.routes&&d.routes[0]&&d.routes[0].distance;
+    if(!meters)return fallback;
+    const km=Math.round(meters/100)/10;
+    return {fee:Math.max(DELIVERY_MIN,money(km*DELIVERY_PER_KM)),km,byDistance:true};
+  }catch(e){return fallback;}
+}
+app.get('/api/delivery/quote', async (req,res)=>{
+  const store=findStore(req.query.storeId);
+  if(!store)return res.status(404).json({error:'loja não encontrada'});
+  const bairro=String(req.query.bairro||'');
+  if(!(bairro in BAIRROS))return res.status(400).json({error:'escolha o bairro'});
+  res.json(await deliveryQuote(store,String(req.query.address||'').slice(0,200),bairro));
+});
+
 app.post('/api/orders', async (req, res) => {
   const b = req.body || {};
   const store = findStore(b.storeId);
@@ -861,7 +911,8 @@ app.post('/api/orders', async (req, res) => {
       identification: identType ? { type: identType, number: identNumber } : null };
   }
   const subtotal = money(lines.reduce((a, l) => a + l.price * l.qty, 0));
-  const deliveryFee = BAIRROS[b.bairro];
+  const quote = await deliveryQuote(store, String(b.address).slice(0,200), b.bairro);
+  const deliveryFee = quote.fee;
   /* Cupom (opcional): servidor valida tudo de novo aqui — código, loja,
      validade, mínimo e limite. Inválido = erro claro, sem criar pedido
      (cliente tira o cupom e pede normal). Desconto só nos itens. */
@@ -893,7 +944,7 @@ app.post('/api/orders', async (req, res) => {
     payment: b.payment, changeFor,
     items: lines, subtotal, discount, couponId: coupon ? coupon.id : null,
     couponCode: coupon ? coupon.code : '', couponCounted: false,
-    deliveryFee, total,
+    deliveryFee, deliveryKm: quote.km, total,
     commissionPct: store.commissionPct, commissionAmount,
     deliveryCommissionPct: delivPct, deliveryCommissionAmount, courierAmount,
     /* Dinheiro: comissão (itens + entrega) acumula pra descontar no
