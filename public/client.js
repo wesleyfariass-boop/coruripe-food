@@ -56,7 +56,7 @@ const precoCurto = (n) => Number.isInteger(Number(n)) ? 'R$ ' + Number(n) : brl(
 function renderPrecosAnuncio(p) {
   const hour = Number(p && p.hour), day = Number(p && p.day);
   if (!Number.isFinite(hour) || !Number.isFinite(day)) return;
-  const zap = (plano, preco) => 'https://wa.me/5582991116249?text='
+  const zap = (plano, preco) => 'https://wa.me/5582993556168?text='
     + encodeURIComponent(`Quero anunciar no Coruripe Food por ${plano} (${precoCurto(preco)})`);
   if ($('precoAnuncioHora')) $('precoAnuncioHora').textContent = precoCurto(hour);
   if ($('precoAnuncioDia')) $('precoAnuncioDia').textContent = precoCurto(day);
