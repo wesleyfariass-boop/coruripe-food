@@ -19,7 +19,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});}
 const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
+  return ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -183,9 +183,9 @@ function bell(){const ctx=ensureAudio();if(!ctx)return;
     osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+.55);});
   if(navigator.vibrate)navigator.vibrate([250,120,250,120,400]);}
 function enableAlert(){localStorage.setItem('cf_alert_on','1');ensureAudio();bell();
-  toast('🔔 Alerta sonoro ativado!');if(currentTab==='pedidos')tab('pedidos');
+  toast('🔔 Alerta sonoro ativado!');if(currentTab==='config')tab('config').then(()=>toggleConfig('alerta'));
   if(alertOrder&&!alertTimer)startAlertSound();}
-function disableAlert(){localStorage.setItem('cf_alert_on','0');stopAlertSound();if(currentTab==='pedidos')tab('pedidos');}
+function disableAlert(){localStorage.setItem('cf_alert_on','0');stopAlertSound();if(currentTab==='config')tab('config').then(()=>toggleConfig('alerta'));}
 function startAlertSound(){if(!alertOn()||alertTimer)return;bell();alertTimer=setInterval(bell,2600);}
 function stopAlertSound(){if(alertTimer){clearInterval(alertTimer);alertTimer=null;}
   if(navigator.vibrate)navigator.vibrate(0);}
@@ -262,10 +262,7 @@ async function viewPedidos(){
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
   checkNewOrders(adminOrders);
-  const alerta=alertOn()
-    ? `<div class="card"><h3>🔔 Alerta sonoro ativado</h3><p class="muted">Pedido novo toca aqui até tu aceitar ou recusar. Deixa esta tela aberta e o volume ligado.</p><div class="row"><button class="btn small ghost" onclick="enableAlert()">Testar som</button><button class="btn small ghost" onclick="disableAlert()">Desativar</button></div></div>`
-    : `<div class="card"><h3>🔕 Alerta sonoro desligado!</h3><p class="muted">Sem ativar, pedido novo <b>não toca</b> aqui. Ativa uma vez neste aparelho:</p><button class="btn" onclick="enableAlert()">🔔 Ativar alerta sonoro</button></div>`;
-  $('view').innerHTML=backBtn()+alerta+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
@@ -490,9 +487,12 @@ async function viewConfig(){
     <p class="muted">Porcentagem da taxa de entrega que é tua. Ex.: taxa de R$7 com 20% = R$1,40 pra você e R$5,60 pro entregador.</p>
     <label>Tua % da taxa de entrega</label><input id="c_deliv" inputmode="decimal" value="${cfg.deliveryCommissionPct}">
     <button class="btn" onclick="saveDeliveryPct()">Salvar</button></div></div>`
+  +opcao('alerta','🔔 Alerta sonoro')+(alertOn()
+    ? `<div class="card"><h3>🔔 Alerta sonoro ativado</h3><p class="muted">Pedido novo toca aqui até tu aceitar ou recusar. Deixa o ADM aberto e o volume ligado.</p><div class="row"><button class="btn small ghost" onclick="enableAlert()">Testar som</button><button class="btn small ghost" onclick="disableAlert()">Desativar</button></div></div></div>`
+    : `<div class="card"><h3>🔕 Alerta sonoro desligado!</h3><p class="muted">Sem ativar, pedido novo <b>não toca</b> aqui. Ativa uma vez neste aparelho:</p><button class="btn" onclick="enableAlert()">🔔 Ativar alerta sonoro</button></div></div>`)
   +opcao('links','🔗 Links')+`<div class="card"><p class="muted">
     Cliente: <a href="/">/</a><br>Painel da loja: <a href="/loja">/loja</a><br>Entrega Coruripe Food: <a href="/entregador">/entregador</a><br>
-    Taxas: Pindorama R$3 • Botafogo R$7 • Santa Terezinha R$8 • Bom Sucesso R$7</p></div></div>`;
+    Entrega: R$ 1,50 por km no mapa, mínimo R$ 5</p></div></div>`;
 }
 async function saveDeliveryPct(){
   const deliveryCommissionPct=parseFloat($('c_deliv').value.replace(',','.'));
