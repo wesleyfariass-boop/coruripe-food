@@ -839,8 +839,8 @@ async function storeCoords(store){
   return PINDORAMA;
 }
 async function deliveryQuote(store,address,bairro){
-  if(process.env.DELIVERY_GEOCODE==='off')return{fee:BAIRROS[bairro]??DELIVERY_MIN,km:null,byDistance:false};
-  const fallback={fee:BAIRROS[bairro]??DELIVERY_MIN,km:null,byDistance:false};
+  if(process.env.DELIVERY_GEOCODE==='off')return{fee:Math.max(DELIVERY_MIN,BAIRROS[bairro]??DELIVERY_MIN),km:null,byDistance:false};
+  const fallback={fee:Math.max(DELIVERY_MIN,BAIRROS[bairro]??DELIVERY_MIN),km:null,byDistance:false};
   try{
     const from=await storeCoords(store);
     const to=await geocode(`${address}, ${bairro}, Coruripe, Alagoas, Brasil`)
