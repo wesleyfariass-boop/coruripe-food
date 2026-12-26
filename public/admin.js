@@ -11,8 +11,8 @@ function toastError(e){const m=String((e&&e.message)||'');
   const tecnica=/maximum call stack|failed to fetch|network|load failed|unexpected|syntaxerror|typeerror|rangeerror|referenceerror|json/i.test(m);
   toast(!m||tecnica?'Deu um erro aqui. Tenta de novo.':m);}
 window.addEventListener('unhandledrejection',e=>toastError(e.reason));
-async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}
+async function api(p,opts={}){let r;try{r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}catch(e){if((!opts.method||opts.method==='GET')&&!opts._retry){await new Promise(x=>setTimeout(x,800));return api(p,{...opts,method:'GET',_retry:1});}throw e;}}
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
