@@ -16,7 +16,7 @@ async function api(p,opts={}){let r;try{r=await fetch(p,{...opts,headers:{'Conte
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
-  stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);}
+  stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});}
 const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
@@ -113,7 +113,7 @@ function renderOpenToggle(){const el=$('open_toggle');if(!el)return;const m=stor
   el.innerHTML=`<button onclick="toggleStore('senshi',${!m.open})" aria-label="${m.open?'Fechar Loja':'Abrir Loja'}"
     style="border:0;cursor:pointer;display:flex;align-items:center;gap:8px;border-radius:999px;padding:8px 16px 8px 8px;font-weight:800;font-size:15px;color:#fff;background:${m.open?'#22b573':'#d92d20'}">
     <span style="width:26px;height:26px;border-radius:50%;background:#fff;display:inline-block;${m.open?'':'order:2'}"></span>${m.open?'ABERTA':'FECHADA'}</button>`;}
-async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
@@ -164,6 +164,72 @@ async function toggleItem(storeId,id,available){await api('/api/admin/items/'+id
 async function deleteItem(storeId,id){if(!confirm('Apagar este item?'))return;
   await api('/api/admin/items/'+id,{method:'DELETE'});viewItems(storeId);}
 
+
+/* Alerta de pedido novo no ADM: toca repetido até aceitar/recusar */
+let alertOrder=null, alertTimer=null, audioCtx=null;
+const alertOn=()=>localStorage.getItem('cf_alert_on')==='1';
+const silencedIds=()=>{try{return JSON.parse(localStorage.getItem('cf_alert_silenced')||'[]');}catch(e){return[];}};
+function silenceId(id){const x=silencedIds();if(!x.includes(id))x.push(id);
+  localStorage.setItem('cf_alert_silenced',JSON.stringify(x.slice(-100)));}
+function ensureAudio(){if(!audioCtx){const AC=window.AudioContext||window.webkitAudioContext;if(AC)audioCtx=new AC();}
+  if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();return audioCtx;}
+function bell(){const ctx=ensureAudio();if(!ctx)return;
+  [[1318.5,0],[1046.5,.22],[1318.5,.44]].forEach(([freq,delay])=>{
+    const t=ctx.currentTime+delay,osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sine';osc.frequency.value=freq;
+    gain.gain.setValueAtTime(.0001,t);
+    gain.gain.exponentialRampToValueAtTime(.5,t+.02);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+.5);
+    osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+.55);});
+  if(navigator.vibrate)navigator.vibrate([250,120,250,120,400]);}
+function enableAlert(){localStorage.setItem('cf_alert_on','1');ensureAudio();bell();
+  toast('🔔 Alerta sonoro ativado!');if(currentTab==='pedidos')tab('pedidos');
+  if(alertOrder&&!alertTimer)startAlertSound();}
+function disableAlert(){localStorage.setItem('cf_alert_on','0');stopAlertSound();if(currentTab==='pedidos')tab('pedidos');}
+function startAlertSound(){if(!alertOn()||alertTimer)return;bell();alertTimer=setInterval(bell,2600);}
+function stopAlertSound(){if(alertTimer){clearInterval(alertTimer);alertTimer=null;}
+  if(navigator.vibrate)navigator.vibrate(0);}
+const alertable=(o)=>o.storeId==='senshi'&&o.status==='recebido'&&!silencedIds().includes(o.id)
+  &&(o.paymentStatus==='pago'||!o.paymentStatus||o.paymentStatus==='na_entrega');
+function checkNewOrders(orders){
+  const queue=orders.filter(alertable);
+  if(!queue.length){alertOrder=null;stopAlertSound();
+    $('neworder').classList.remove('open');document.title='ADM — Coruripe Food';return;}
+  alertOrder=queue[0];
+  $('no_num').textContent='Pedido #'+alertOrder.number+(queue.length>1?`  (+${queue.length-1} esperando)`:'');
+  $('no_items').innerHTML=alertOrder.items.map(l=>
+    `<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')
+    +`<p class="muted">👤 ${esc(alertOrder.customerName)} • ${esc(alertOrder.bairro||'')}</p>`;
+  $('no_total').textContent='Total '+brl(alertOrder.total);
+  $('no_pay').innerHTML=alertOrder.paymentStatus==='pago'
+    ?(alertOrder.payment==='cartao_credito'?'💳 <b>Cartão pago no app</b>':'✅ <b>Pix pago no app</b>')
+    :alertOrder.payment==='dinheiro'
+      ?`💵 <b>Dinheiro na entrega</b>${alertOrder.changeFor?' • troco pra '+brl(alertOrder.changeFor):''}`
+      :'Pagamento na entrega';
+  $('neworder').classList.add('open');
+  document.title='🔔 ('+queue.length+') Pedido novo! — Coruripe Food';
+  startAlertSound();}
+async function setOrderStatus(id,status){
+  try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});
+    toast(status==='aceito'?'✅ Pedido aceito!':status==='recusado'?'Pedido recusado.':'Etapa atualizada.');
+    if(currentTab==='pedidos')tab('pedidos');else pollOrders();
+  }catch(e){toastError(e);}}
+async function acceptNewOrder(){if(!alertOrder)return;const id=alertOrder.id;
+  silenceId(id);stopAlertSound();$('neworder').classList.remove('open');
+  await setOrderStatus(id,'aceito');}
+async function refuseNewOrder(){if(!alertOrder)return;
+  if(!confirm('Recusar o pedido #'+alertOrder.number+'?'))return;
+  const id=alertOrder.id;silenceId(id);stopAlertSound();$('neworder').classList.remove('open');
+  await setOrderStatus(id,'recusado');}
+function silenceNewOrder(){adminOrders.filter(alertable).forEach(o=>silenceId(o.id));
+  stopAlertSound();$('neworder').classList.remove('open');
+  document.title='ADM — Coruripe Food';toast('Alerta silenciado. O pedido continua na lista.');}
+async function pollOrders(){if(!token)return;
+  try{const orders=await api('/api/panel/orders');
+    adminOrders=orders.filter(o=>o.storeId==='senshi');checkNewOrders(adminOrders);
+  }catch(e){/* rede falhou: tenta no próximo ciclo */}}
+if(typeof setInterval!=='undefined')setInterval(pollOrders,10000);
+
 async function viewPedidos(){
   let [orders,cash]=await Promise.all([api('/api/panel/orders'),
     api('/api/panel/cash?storeId=senshi').catch(()=>null)]);
@@ -195,7 +261,11 @@ async function viewPedidos(){
       +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
-  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  checkNewOrders(adminOrders);
+  const alerta=alertOn()
+    ? `<div class="card"><h3>🔔 Alerta sonoro ativado</h3><p class="muted">Pedido novo toca aqui até tu aceitar ou recusar. Deixa esta tela aberta e o volume ligado.</p><div class="row"><button class="btn small ghost" onclick="enableAlert()">Testar som</button><button class="btn small ghost" onclick="disableAlert()">Desativar</button></div></div>`
+    : `<div class="card"><h3>🔕 Alerta sonoro desligado!</h3><p class="muted">Sem ativar, pedido novo <b>não toca</b> aqui. Ativa uma vez neste aparelho:</p><button class="btn" onclick="enableAlert()">🔔 Ativar alerta sonoro</button></div>`;
+  $('view').innerHTML=backBtn()+alerta+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
@@ -210,7 +280,7 @@ async function viewPedidos(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
-    <div class="row"><button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
+    <div class="row">${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparando']],preparando:[['saiu','🛵 Saiu pra entrega']],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}<button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
 async function openCashAdmin(){
