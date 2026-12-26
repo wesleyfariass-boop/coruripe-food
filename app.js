@@ -827,12 +827,16 @@ async function geocode(q){
   }catch(e){}
   geoCache.set(key,out);return out;
 }
+const PINDORAMA={lat:-10.1504271,lon:-36.3316637};
 async function storeCoords(store){
+  if(store.id==='senshi')return PINDORAMA;
   if(store.lat&&store.lon)return{lat:store.lat,lon:store.lon};
-  const q=(store.address?store.address+', ':'')+'Coruripe, Alagoas, Brasil';
-  const c=await geocode(q)||await geocode('Pindorama, Coruripe, Alagoas, Brasil');
-  if(c){store.lat=c.lat;store.lon=c.lon;}
-  return c;
+  if(!store.address)return PINDORAMA;
+  const c=await geocode(store.address+', Coruripe, Alagoas, Brasil');
+  // endereço que o mapa joga longe da região não vale: volta pra Pindorama
+  if(c&&Math.abs(c.lat-PINDORAMA.lat)<0.25&&Math.abs(c.lon-PINDORAMA.lon)<0.25){
+    store.lat=c.lat;store.lon=c.lon;return c;}
+  return PINDORAMA;
 }
 async function deliveryQuote(store,address,bairro){
   if(process.env.DELIVERY_GEOCODE==='off')return{fee:BAIRROS[bairro]??DELIVERY_MIN,km:null,byDistance:false};
