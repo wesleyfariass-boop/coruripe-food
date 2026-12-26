@@ -16,7 +16,7 @@ async function api(p,opts={}){let r;try{r=await fetch(p,{...opts,headers:{'Conte
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
-  stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});}
+  stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn()){ensureAudio();if(alertOrder&&!alertTimer)startAlertSound();}});}
 const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
   return ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
@@ -113,7 +113,7 @@ function renderOpenToggle(){const el=$('open_toggle');if(!el)return;const m=stor
   el.innerHTML=`<button onclick="toggleStore('senshi',${!m.open})" aria-label="${m.open?'Fechar Loja':'Abrir Loja'}"
     style="border:0;cursor:pointer;display:flex;align-items:center;gap:8px;border-radius:999px;padding:8px 16px 8px 8px;font-weight:800;font-size:15px;color:#fff;background:${m.open?'#22b573':'#d92d20'}">
     <span style="width:26px;height:26px;border-radius:50%;background:#fff;display:inline-block;${m.open?'':'order:2'}"></span>${m.open?'ABERTA':'FECHADA'}</button>`;}
-async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});}
+async function toggleStore(id,open){await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({open})});toast(open?'🟢 Loja ABERTA, caixa aberto junto!':'🔴 Loja FECHADA no app.');stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn()){ensureAudio();if(alertOrder&&!alertTimer)startAlertSound();}});}
 async function saveCommission(id,sec=''){
   const commissionPct=parseFloat($('comm-'+sec+id).value.replace(',','.'));
   if(!(commissionPct>=0&&commissionPct<=50))return toast('Comissão inválida (0 a 50%).');
