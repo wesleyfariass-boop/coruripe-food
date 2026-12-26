@@ -226,18 +226,28 @@ function checkoutTotal(subtotal, fee) {
     ? Math.min(appliedCoupon.discount, subtotal) : 0;
   return { discount, total: subtotal - discount + fee };
 }
+let deliveryQuote=null;
+async function updateDeliveryQuote(){
+  const bairro=$('bairro')?.value, address=$('caddr')?.value.trim()||'';
+  if(!bairro||!cart.storeId)return;
+  if($('feeline'))$('feeline').innerHTML='<span>Entrega (calculando no mapa…)</span><span>…</span>';
+  try{deliveryQuote=await api('/api/delivery/quote?storeId='+encodeURIComponent(cart.storeId)
+    +'&bairro='+encodeURIComponent(bairro)+'&address='+encodeURIComponent(address));}
+  catch(e){deliveryQuote=null;}
+  refreshCheckoutTotals();}
+function currentFee(bairro){return deliveryQuote?deliveryQuote.fee:(bairros[bairro]??0);}
 function refreshCheckoutTotals() {
   const { subtotal } = cartTotals();
-  const bairro = $('bairro')?.value, fee = bairros[bairro] ?? 0;
+  const bairro = $('bairro')?.value, fee = currentFee(bairro);
   const { discount, total } = checkoutTotal(subtotal, fee);
-  if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${esc(bairro)})</span><span>${brl(fee)}</span>`;
+  if ($('feeline')) $('feeline').innerHTML = `<span>Entrega (${deliveryQuote&&deliveryQuote.km!=null?String(deliveryQuote.km).replace('.',',')+' km • R$ 2,00/km':esc(bairro)})</span><span>${brl(fee)}</span>`;
   if ($('discountline')) $('discountline').innerHTML = discount > 0
     ? `<span>🎟️ Cupom ${esc(appliedCoupon.code)}</span><span style="color:#1a9e54">−${brl(discount)}</span>` : '';
   if ($('totalline')) $('totalline').innerHTML = `<span>Total</span><span>${brl(total)}</span>`;
   if (cardBrick && cardBrick.update) cardBrick.update({ amount: Math.round(total * 100) / 100 });
   return total;
 }
-function changeBairro() { refreshCheckoutTotals(); }
+function changeBairro() { deliveryQuote=null; refreshCheckoutTotals(); updateDeliveryQuote(); }
 /* Cupom no checkout: valida no servidor (subtotal pelos itens reais) e
    mostra o desconto no total antes de pagar. Inválido não trava nada. */
 async function applyCoupon() {
@@ -297,8 +307,8 @@ function openCheckout(keep) {
     <label>Seu nome</label><input id="cname" value="${esc(keep ? $('cname').value : saved.name || '')}">
     <label>Seu WhatsApp</label><input id="cwhats" inputmode="tel" value="${esc(keep ? $('cwhats').value : saved.whatsapp || '')}" placeholder="(82) 99999-9999">
     <label>Bairro</label><select id="bairro" onchange="changeBairro()">
-      ${Object.entries(bairros).map(([b, f]) => `<option ${b === bairro ? 'selected' : ''} value="${esc(b)}">${esc(b)} — entrega ${brl(f)}</option>`).join('')}</select>
-    <label>Endereço (rua, número)</label><input id="caddr" value="${esc(keep ? $('caddr').value : saved.address || '')}">
+      ${Object.keys(bairros).map((b) => `<option ${b === bairro ? 'selected' : ''} value="${esc(b)}">${esc(b)}</option>`).join('')}</select>
+    <label>Endereço (rua, número) — entrega R$ 2,00 por km</label><input id="caddr" onchange="updateDeliveryQuote()" onblur="updateDeliveryQuote()" value="${esc(keep ? $('caddr').value : saved.address || '')}">
     <label>Ponto de referência (opcional)</label><input id="cref" value="${esc(keep ? $('cref').value : '')}">
     <label>Pagamento</label>
     <div class="pay">${[['pix','Pix'],['cartao_credito','💳 Cartão'],['dinheiro','💵 Dinheiro']].map(([p, l]) =>
@@ -314,7 +324,7 @@ function openCheckout(keep) {
     ${payment === 'cartao_credito' && canCard ? '' : '<button class="btn" onclick="submitOrder()">Enviar pedido</button>'}
     <button class="btn ghost" onclick="backToMenu()">← Voltar pro cardápio</button>`;
   $('sheet').classList.add('open');
-  refreshCheckoutTotals();
+  refreshCheckoutTotals(); updateDeliveryQuote();
   if (payment === 'cartao_credito' && canCard) mountCardBrick(store, checkoutTotal(subtotal, fee).total);
   /* Cupom já aplicado de antes: revalida com o carrinho atual. */
   if (appliedCoupon && appliedCoupon.storeId === cart.storeId) applyCoupon();
@@ -335,7 +345,7 @@ async function submitOrder(cardData) {
   }
   if (payment === 'dinheiro' && body.changeFor) {
     const { lines, subtotal } = cartTotals();
-    const total = checkoutTotal(subtotal, bairros[body.bairro] ?? 0).total;
+    const total = checkoutTotal(subtotal, currentFee(body.bairro)).total;
     const change = Number(String(body.changeFor).replace(',', '.'));
     if (!Number.isFinite(change) || change < total)
       return toast(`Troco tem que ser maior ou igual ao total (${brl(total)}).`);
