@@ -810,10 +810,10 @@ app.get('/api/stores/:id/menu', (req, res) => {
 });
 
 
-/* Entrega por distância: R$2/km da loja até o destino, mínimo R$5.
+/* Entrega por distância: R$1,50/km da loja até o destino, mínimo R$5.
    Endereço -> mapa (Nominatim) -> rota de rua (OSRM). Se o mapa não
    achar o endereço, volta pra taxa fixa do bairro (não trava o pedido). */
-const DELIVERY_PER_KM = 2, DELIVERY_MIN = 5;
+const DELIVERY_PER_KM = 1.5, DELIVERY_MIN = 5;
 const geoCache = new Map();
 async function geocode(q){
   const key=q.toLowerCase();
