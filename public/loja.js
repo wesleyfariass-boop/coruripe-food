@@ -154,6 +154,7 @@ async function refreshBalance(){
 }
 /* Caixa do dia + relatórios salvos (fechar caixa fecha a loja). */
 async function loadCash(){
+  const cur=($('pedidos_date')||{}).value; if(cur)pedidosData=cur;
   try{const d=await api('/api/panel/cash');const t=d.today;const reg=d.register||{open:false};
   const line=(l,v)=>`<div class="line"><span>${l}</span><span>${v}</span></div>`;
   const cards=`<div style="display:flex;gap:10px;margin:10px 0">
