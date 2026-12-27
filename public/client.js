@@ -3,6 +3,16 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
+let cidade = localStorage.getItem('cf_cidade') || 'Coruripe';
+const CIDADES=['Coruripe','Penedo','Arapiraca'];
+function setCidade(c){cidade=c;localStorage.setItem('cf_cidade',c);renderCidade();renderStores();}
+function renderCidade(){
+  if($('topoNome'))$('topoNome').innerHTML=esc(cidade)+' <span>Food</span>';
+  document.title=cidade+' Food — delivery em '+cidade;
+  if($('topoAddr')&&!saved.address)$('topoAddr').textContent='📍 Entregar em '+cidade+', AL';
+  if($('lojasTitulo'))$('lojasTitulo').textContent='Lojas em '+cidade;
+  if($('cidades'))$('cidades').innerHTML=CIDADES.map(c=>`<button onclick="setCidade('${c}')" style="flex:1;padding:12px;border-radius:999px;border:1px solid #33291b;font-weight:800;cursor:pointer;background:${c===cidade?'#3ecf7a':'#1a1611'};color:${c===cidade?'#04150a':'#f5efe4'}">📍 ${c}</button>`).join('');
+}
 let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
 let payment = 'pix';
 const saved = JSON.parse(localStorage.getItem('cf_customer') || '{}');
@@ -73,7 +83,7 @@ async function load() {
     <span class="circulo">${CAT_FOTO[c] ? `<img src="${CAT_FOTO[c]}" alt="">` : esc(CAT_EMOJI[c] || '🍽️')}</span>${esc(c)}</button>`).join('');
   const addr = saved.address ? `📍 ${saved.address}${saved.bairro ? ', ' + saved.bairro : ''}` : '📍 Entregar em Coruripe / Pindorama, AL';
   if ($('topoAddr')) $('topoAddr').textContent = addr;
-  renderStores(); renderCartbar();
+  renderCidade(); renderStores(); renderCartbar();
 }
 function setCat(c) { cat = c; load(); }
 /* Sem barra de pesquisa fixa no topo: a lupinha de baixo abre a busca
@@ -98,7 +108,7 @@ function horarioTexto(s) {
 }
 function renderStores() {
   const q = ($('q').value || '').toLowerCase();
-  const list = stores.filter((s) => (cat === 'Todos' || s.category === cat)
+  const list = stores.filter((s) => (s.city||'Coruripe')===cidade && (cat === 'Todos' || s.category === cat)
     && (s.name + s.category + s.description).toLowerCase().includes(q));
   $('stores').innerHTML = list.length ? list.map((s) => `
     <div class="loja-card ${s.open && !s.pendingOwner ? '' : 'closed'}" onclick="openStore('${s.id}')">
@@ -116,7 +126,7 @@ function renderStores() {
           <span class="taxa">${s.pendingOwner || !paymentEnabled(s) ? 'Pedidos em breve' : 'Entrega a partir de ' + brl(Math.min(...Object.values(bairros).concat(0)))}</span>
         </div>
       </div>
-    </div>`).join('') : '<div class="empty">Nenhuma loja encontrada.</div>';
+    </div>`).join('') : `<div class="empty">Ainda não tem loja em ${esc(cidade)} no app.<br><br><a href="/cadastrar"><b>Tem loja em ${esc(cidade)}? Cadastre grátis</b></a></div>`;
 }
 async function openStore(id) {
   const d = await api('/api/stores/' + id + '/menu');

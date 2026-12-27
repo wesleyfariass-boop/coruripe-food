@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3200);}
 async function signup(){
   const b={name:$('s_name').value.trim(),category:$('s_cat').value.trim()||'Comida',
-    ownerName:$('s_owner').value.trim(),whatsapp:$('s_whats').value,
+    city:$('s_city').value,ownerName:$('s_owner').value.trim(),whatsapp:$('s_whats').value,
     password:$('s_pw').value,
     opensAt:$('s_open').value||null,closesAt:$('s_close').value||null};
   if(!b.name)return toast('Bota o nome da loja.');
