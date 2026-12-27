@@ -258,6 +258,10 @@ async function viewPedidos(){
           <button class="btn small ghost" style="flex:1" onclick="loadReport('mes')">Mês</button>
           <button class="btn small ghost" style="flex:1" onclick="loadReport('ano')">Ano</button>
         </div><div id="reportbox"><p class="muted">Toca num período pra ver quanto vendeu.</p></div>`
+      +`<h4>📅 Relatório de um dia</h4>
+        <div style="display:flex;gap:8px"><input type="date" id="report_date" style="flex:1">
+        <button class="btn small" style="flex:0 0 auto" onclick="loadDayReport()">Ver data</button></div>
+        <div id="dayreportbox"></div>`
       +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
@@ -527,5 +531,16 @@ async function replySupport(storeId){
   const text=$('sup-'+storeId).value.trim(); if(text.length<2)return toast('Escreve a resposta.');
   try{await api('/api/admin/support/'+storeId,{method:'POST',body:JSON.stringify({text})});
     toast('Resposta enviada pra loja! ✅');toggleConfig('suporte');toggleConfig('suporte');
+  }catch(e){toastError(e);}
+}
+
+async function loadDayReport(){
+  const date=$('report_date').value; if(!date)return toast('Escolhe a data.');
+  try{const d=await api('/api/panel/cash?storeId=senshi&date='+date);const t=d.day;
+    $('dayreportbox').innerHTML=`<div class="line"><span>📅 ${date.split('-').reverse().join('/')} • ${t.orders} pedidos</span><span><b>${brl(t.total)}</b></span></div>
+    <div class="line"><span>✅ Pix (${t.pix.count})</span><span>${brl(t.pix.total)}</span></div>
+    <div class="line"><span>💳 Cartão (${t.card.count})</span><span>${brl(t.card.total)}</span></div>
+    <div class="line"><span>💵 Dinheiro (${t.cash.count})</span><span>${brl(t.cash.total)}</span></div>
+    <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>`;
   }catch(e){toastError(e);}
 }
