@@ -3,7 +3,20 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
-let cidade = 'Coruripe'; // região oculta por enquanto (Penedo/Arapiraca prontos por trás)
+let cidade = 'Coruripe';
+/* Região oculta: sem botão. Detecta pela localização/mapa e muda o nome
+   (Coruripe/Penedo/Arapiraca Food). Sem permissão, fica Coruripe. */
+const CIDADE_COORDS={Coruripe:[-10.125,-36.175],Penedo:[-10.29,-36.585],Arapiraca:[-9.75,-36.66]};
+function detectarCidade(){
+  if(!navigator.geolocation)return;
+  navigator.geolocation.getCurrentPosition((pos)=>{
+    const {latitude:la,longitude:lo}=pos.coords;let best='Coruripe',bd=1e9;
+    for(const [c,[cla,clo]] of Object.entries(CIDADE_COORDS)){
+      const d=(la-cla)**2+(lo-clo)**2; if(d<bd){bd=d;best=c;}
+    }
+    if(best!==cidade){cidade=best;renderCidade();renderStores();}
+  },()=>{},{timeout:6000,maximumAge:600000});
+}
 const CIDADES=['Coruripe','Penedo','Arapiraca'];
 function setCidade(c){cidade=c;localStorage.setItem('cf_cidade',c);renderCidade();renderStores();}
 function renderCidade(){
@@ -83,7 +96,7 @@ async function load() {
     <span class="circulo">${CAT_FOTO[c] ? `<img src="${CAT_FOTO[c]}" alt="">` : esc(CAT_EMOJI[c] || '🍽️')}</span>${esc(c)}</button>`).join('');
   const addr = saved.address ? `📍 ${saved.address}${saved.bairro ? ', ' + saved.bairro : ''}` : '📍 Entregar em Coruripe / Pindorama, AL';
   if ($('topoAddr')) $('topoAddr').textContent = addr;
-  renderCidade(); renderStores(); renderCartbar();
+  renderCidade(); renderStores(); renderCartbar(); detectarCidade();
 }
 function setCat(c) { cat = c; load(); }
 /* Sem barra de pesquisa fixa no topo: a lupinha de baixo abre a busca
