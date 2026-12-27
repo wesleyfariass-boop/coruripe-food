@@ -1201,7 +1201,8 @@ app.get('/api/panel/cash', needStoreOrAdmin, (req, res) => {
   if (!s) return res.status(404).json({ error: 'loja não encontrada' });
   const reports = (state.cashReports || []).filter((r) => r.storeId === id).slice(-30).reverse();
   const reg = cashRegisterToday(id);
-  res.json({ today: cashSummary(id), open: storeOpenNow(s), reports,
+  const qdate=/^\d{4}-\d{2}-\d{2}$/.test(req.query.date||'')?req.query.date:null;
+  res.json({ today: cashSummary(id), day: qdate?cashSummary(id,qdate):null, open: storeOpenNow(s), reports,
     register: reg ? { open: true, openingAmount: reg.openingAmount, openedAt: reg.openedAt }
       : { open: false } });
 });
