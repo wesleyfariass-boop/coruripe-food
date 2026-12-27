@@ -1650,6 +1650,17 @@ app.post('/api/panel/orders/:id/courier-payout', needStoreOrAdmin, async (req, r
    pra repassar. Cardápio/dados/horário/senha de loja dos outros só o dono
    edita no painel dele — exceção: loja ainda não reivindicada (montada
    aqui, dono não trocou a senha temporária) e o SENSHI, que é dele. */
+app.get('/api/admin/customers', needAdmin, (req,res)=>{
+  const map=new Map();
+  for(const o of state.orders){
+    const key=(o.whatsapp||'').replace(/\D/g,'')||o.customerName;
+    const c=map.get(key)||{name:o.customerName,whatsapp:o.whatsapp||'',orders:0,spent:0,lastAt:o.createdAt,bairro:o.bairro||''};
+    c.orders++; if(o.status!=='recusado')c.spent=money(c.spent+(o.total||0));
+    if(o.createdAt>c.lastAt){c.lastAt=o.createdAt;c.name=o.customerName;c.bairro=o.bairro||c.bairro;}
+    map.set(key,c);
+  }
+  res.json([...map.values()].sort((a,b)=>b.lastAt-a.lastAt));
+});
 app.get('/api/admin/stores', needAdmin, (req, res) => res.json(state.stores.map((s) => publicStore(s, true))));
 app.post('/api/admin/stores', needAdmin, async (req, res) => {
   const b = req.body || {};
