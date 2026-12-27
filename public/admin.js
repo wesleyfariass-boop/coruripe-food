@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_admin_token') || '';
-let stores = [], currentTab = 'pedidos', adminOrders = [], pedidosData = '';
+let stores = [], currentTab = 'pedidos', adminOrders = [], pedidosData = new Date().toLocaleDateString('en-CA',{timeZone:'America/Maceio'});
 function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
 const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
@@ -270,7 +270,7 @@ async function viewPedidos(){
   <div class="card"><h3>📅 Pedidos de um dia</h3>
   <div style="display:flex;gap:8px"><input type="date" id="pedidos_date" value="${pedidosData}" style="flex:1">
   <button class="btn small" onclick="filtrarPedidosData()">Ver data</button>
-  <button class="btn small ghost" onclick="pedidosData='';viewPedidos()">Todos</button></div>
+  <button class="btn small ghost" onclick="pedidosData=new Date().toLocaleDateString('en-CA',{timeZone:'America/Maceio'});viewPedidos()">Hoje</button></div>
   ${pedidosData?`<p class="muted">${pedidosData.split('-').reverse().join('/')} • ${orders.length} pedido(s) • total ${brl(orders.filter(o=>o.status!=='recusado').reduce((a,o)=>a+o.total,0))}</p>`:''}</div>`+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')

@@ -22,7 +22,7 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';set
    em dinheiro na entrega — aguardando pagamento alerta quando aprovar.
    O navegador só libera áudio depois de um toque: botão "Ativar alerta
    sonoro" destrava e testa; a escolha fica salva no aparelho. */
-let lastOrders=[], alertOrder=null, alertTimer=null, audioCtx=null, pedidosData='';
+let lastOrders=[], alertOrder=null, alertTimer=null, audioCtx=null, pedidosData=new Date().toLocaleDateString('en-CA',{timeZone:'America/Maceio'});
 const alertOn=()=>localStorage.getItem('cf_alert_on')==='1';
 const silencedIds=()=>{try{return JSON.parse(localStorage.getItem('cf_alert_silenced')||'[]');}catch(e){return[];}};
 function silenceId(id){const s=silencedIds();if(!s.includes(id))s.push(id);
@@ -173,7 +173,7 @@ async function loadCash(){
     +`<h4>📅 Pedidos de um dia</h4>
       <div style="display:flex;gap:8px"><input type="date" id="pedidos_date" value="${pedidosData}" style="flex:1">
       <button class="btn small" onclick="filtrarPedidosData()">Ver data</button>
-      <button class="btn small ghost" onclick="pedidosData='';loadCash();loadOrders()">Todos</button></div>
+      <button class="btn small ghost" onclick="pedidosData=new Date().toLocaleDateString('en-CA',{timeZone:'America/Maceio'});loadCash();loadOrders()">Hoje</button></div>
       <div id="dayreportbox"></div>`
     +(d.reports.length?'<h4>Fechamentos anteriores</h4>'+d.reports.map(r=>
       line('📅 '+r.date.split('-').reverse().join('/')+' • '+r.orders+' pedidos',brl(r.total))).join(''):'');
