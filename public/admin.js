@@ -468,17 +468,26 @@ async function courierPayoutAll(id,name,pending){
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
 async function toggleConfig(id){
   const el=$('cfg-'+id);const abrir=el.style.display==='none';
-  for(const t of ['lojas','senha','entrega','links'])$('cfg-'+t).style.display='none';
+  for(const t of ['lojas','pessoas','senha','entrega','alerta','links'])if($('cfg-'+t))$('cfg-'+t).style.display='none';
   if(!abrir)return;
   el.style.display='block';
   if(id==='lojas'&&!el.dataset.loaded){el.innerHTML='<p class="muted">Carregando lojas…</p>';
     el.innerHTML=await lojasHtml();el.dataset.loaded='1';}
+  if(id==='pessoas'){el.innerHTML='<p class="muted">Carregando pessoas…</p>';
+    try{const ps=await api('/api/admin/customers');
+      el.innerHTML=ps.length?ps.map(p=>`<div class="card"><b>${esc(p.name)}</b>
+        <p class="muted">📱 ${esc(p.whatsapp)}${p.bairro?' • '+esc(p.bairro):''}<br>
+        ${p.orders} pedido(s) • gastou ${brl(p.spent)} • último ${new Date(p.lastAt).toLocaleDateString('pt-BR')}</p>
+        ${p.whatsapp?`<a href="https://wa.me/55${esc(String(p.whatsapp).replace(/\D/g,''))}" target="_blank"><button class="btn small green">Chamar no WhatsApp</button></a>`:''}</div>`).join('')
+        :'<div class="card"><p class="muted">Ninguém pediu ainda. Quem fizer pedido no app aparece aqui.</p></div>';
+    }catch(e){el.innerHTML='<div class="card"><p class="muted">Não consegui carregar. Tenta de novo.</p></div>';}}
 }
 async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
   const opcao=(id,nome)=>`<button class="btn ghost" style="margin:4px 18px 10px;width:calc(100% - 36px);font-size:19px;padding:18px;text-align:left" onclick="toggleConfig('${id}')">${nome}</button><div id="cfg-${id}" style="display:none">`;
   $('view').innerHTML=`${backBtn()}<h2>⚙️ Config</h2>`
   +opcao('lojas','🏪 Lojas')+'</div>'
+  +opcao('pessoas','👥 Pessoas cadastradas')+'</div>'
   +opcao('senha','🔑 Trocar senha do ADM')+`<div class="card">
     <label>Senha atual</label><input id="c_cur" type="password">
     <label>Nova senha</label><input id="c_new" type="password">
