@@ -276,6 +276,7 @@ function normalizeState() {
   if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
   if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
   if (!Array.isArray(state.supportMessages)) { state.supportMessages = []; dirty = true; }
+  for(const st of state.stores||[]) if(!st.city){st.city='Coruripe';dirty=true;}
   if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
   if (!Array.isArray(state.cashReports)) { state.cashReports = []; dirty = true; }
   if (!Array.isArray(state.cashRegisters)) { state.cashRegisters = []; dirty = true; }
@@ -793,7 +794,8 @@ app.post('/api/stores/signup', async (req, res) => {
     : /padaria/i.test(category) ? '🍞' : '🍽️';
   let id = slugify(name);
   if (findStore(id)) id = id + '-' + crypto.randomBytes(2).toString('hex');
-  const store = { id, name, category, emoji, description: '', ownerName,
+  const city=['Coruripe','Penedo','Arapiraca'].includes(b.city)?b.city:'Coruripe';
+  const store = { id, name, category, emoji, city, description: '', ownerName,
     whatsapp, pixKey: String(b.pixKey || '').trim().slice(0, 120),
     commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
     address: '', instagram: '', hours: '', isExample: false,
