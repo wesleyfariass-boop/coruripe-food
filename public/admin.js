@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_admin_token') || '';
-let stores = [], currentTab = 'pedidos', adminOrders = [];
+let stores = [], currentTab = 'pedidos', adminOrders = [], pedidosData = '';
 function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
 const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
@@ -234,7 +234,7 @@ async function viewPedidos(){
   let [orders,cash]=await Promise.all([api('/api/panel/orders'),
     api('/api/panel/cash?storeId=senshi').catch(()=>null)]);
   adminOrders=orders.filter(o=>o.storeId==='senshi');
-  orders=adminOrders;
+  orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
   let caixa='';
   if(cash){const t=cash.today,reg=cash.register||{open:false};
     caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
@@ -266,7 +266,12 @@ async function viewPedidos(){
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
       +'</div>';}
   checkNewOrders(adminOrders);
-  $('view').innerHTML=backBtn()+caixa+'<h2>Pedidos do SENSHI</h2>'+(orders.length?orders.map(o=>`<div class="card">
+  $('view').innerHTML=backBtn()+caixa+`<h2>Pedidos do SENSHI</h2>
+  <div class="card"><h3>📅 Pedidos de um dia</h3>
+  <div style="display:flex;gap:8px"><input type="date" id="pedidos_date" value="${pedidosData}" style="flex:1">
+  <button class="btn small" onclick="filtrarPedidosData()">Ver data</button>
+  <button class="btn small ghost" onclick="pedidosData='';viewPedidos()">Todos</button></div>
+  ${pedidosData?`<p class="muted">${pedidosData.split('-').reverse().join('/')} • ${orders.length} pedido(s) • total ${brl(orders.filter(o=>o.status!=='recusado').reduce((a,o)=>a+o.total,0))}</p>`:''}</div>`+(orders.length?orders.map(o=>`<div class="card">
     <h3>#${o.number} ${esc(o.storeName)} <span class="status ${o.status}">${LABEL[o.status]}</span>
     ${o.paymentStatus==='pago'?(o.payment==='cartao_credito'?'<span class="badge">💳 CARTÃO PAGO</span>':'<span class="badge">PIX PAGO</span>')
       :o.paymentStatus==='aguardando_cartao'?'<span class="badge">⏳ AGUARDANDO CARTÃO</span>'
@@ -544,3 +549,5 @@ async function loadDayReport(){
     <div class="line"><span>🛵 Taxas de entrega</span><span>${brl(t.deliveryFees)}</span></div>`;
   }catch(e){toastError(e);}
 }
+
+function filtrarPedidosData(){pedidosData=$('pedidos_date').value;viewPedidos();}
