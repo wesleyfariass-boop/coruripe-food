@@ -1,7 +1,21 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Painel da loja — Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="icon" href="/favicon.ico?v=3" sizes="16x16 32x32 48x48"><link rel="icon" type="image/png" sizes="192x192" href="/images/icone-coruripe-192.png?v=3"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png?v=3"></head>
+<title>Painel da loja — Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="icon" href="/favicon.ico?v=3" sizes="16x16 32x32 48x48"><link rel="icon" type="image/png" sizes="192x192" href="/images/icone-coruripe-192.png?v=3"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png?v=3"><style>
+body{background:radial-gradient(120% 60% at 50% 0%,#123524 0%,#0d0b09 55%)}
+header{padding:26px 18px 14px}
+.logo{font-size:34px}.logo span{color:#3ecf7a}
+.sub{font-size:15px}
+.storehero{background:linear-gradient(135deg,#14532d,#1a1611 70%);border:1px solid #2f6b45;border-radius:24px;margin:0 18px 14px;padding:20px;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.storehero h3{font-size:26px;margin-bottom:4px}
+.storehero .switch{background:rgba(0,0,0,.35);border:1px solid #2f6b45;border-radius:16px;padding:14px;font-weight:800}
+.tabbar{display:flex;gap:10px;margin:16px 18px}
+.tabbar .btn{margin-top:0;padding:18px 4px;font-size:16px;border-radius:20px;line-height:1.35}
+.tabbar .btn:not(.ghost){background:linear-gradient(135deg,#3ecf7a,#16a34a);color:#04150a;box-shadow:0 10px 24px rgba(62,207,122,.28)}
+.card{border-radius:22px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+h2{font-size:22px}
+#login{margin-top:18px;padding:22px}
+</style></head>
 <body>
 <header><a class="back" href="/" aria-label="Voltar para o início">← Voltar</a>
 <div class="logo" style="font-size:26px">Coruripe <span>Food</span></div>
@@ -12,7 +26,7 @@
 <button class="btn" onclick="login()">Entrar</button>
 <p class="muted" style="text-align:center">Ainda não tem loja no app? <a href="/cadastrar"><b>Cadastre sua loja grátis</b></a></p></div>
 <div id="app" style="display:none">
-  <div class="card"><h3 id="storename"></h3>
+  <div class="storehero"><h3 id="storename"></h3>
   <p class="muted" id="open_status"></p>
   <label class="switch"><input type="checkbox" id="open" onchange="toggleOpen()"> Loja aberta recebendo pedidos</label>
 </div>
@@ -20,7 +34,7 @@
   <div id="claimbox"></div>
   <div id="pendingbox"></div>
   <div id="balancebox"></div>
-  <div style="display:flex;gap:10px;margin:14px 0">
+  <div class="tabbar">
     <button class="btn" id="tabbtn-pedidos" style="flex:1" onclick="showTab('pedidos')">🧾<br>Pedidos</button>
     <button class="btn ghost" id="tabbtn-cardapio" style="flex:1" onclick="showTab('cardapio')">🍽️<br>Cardápio</button>
     <button class="btn ghost" id="tabbtn-config" style="flex:1" onclick="showTab('config')">⚙️<br>Config</button>
