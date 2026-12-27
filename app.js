@@ -225,6 +225,7 @@ function seedState() {
     ads: [], // anúncios do Wesley na home (espaço que ele vende pras lojas)
     couriers: [], // entregadores da plataforma
     ratings: [], // avaliações dos clientes (1 por pedido entregue)
+    supportMessages: [], // suporte das lojas no painel (Wesley/chefe respondem no ADM)
     cashReports: [],
     /* Seed nasce com caixa do SENSHI aberto hoje (teste/demo); no banco
        já no ar, normalizeState cria vazio e ele abre no painel. */
@@ -274,6 +275,7 @@ function normalizeState() {
   if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
   if (!Array.isArray(state.ads)) { state.ads = []; dirty = true; }
   if (!Array.isArray(state.ratings)) { state.ratings = []; dirty = true; }
+  if (!Array.isArray(state.supportMessages)) { state.supportMessages = []; dirty = true; }
   if (!Array.isArray(state.couriers)) { state.couriers = []; dirty = true; }
   if (!Array.isArray(state.cashReports)) { state.cashReports = []; dirty = true; }
   if (!Array.isArray(state.cashRegisters)) { state.cashRegisters = []; dirty = true; }
@@ -1342,6 +1344,31 @@ app.post('/api/panel/store/password', needStoreOrAdmin, async (req, res) => {
   if (wasClaim) s.claimedAt = new Date().toISOString();
   await save();
   res.json({ ok: true, store: { ...publicStore(s), ownerName: s.ownerName || '' } });
+});
+
+/* Suporte no painel: loja escreve, cai no ADM do Wesley (chefe ajuda a
+   responder). Sem expor número pessoal. */
+app.get('/api/panel/support', needStoreOrAdmin, (req,res)=>{
+  const id=panelStoreId(req);
+  res.json((state.supportMessages||[]).filter(m=>m.storeId===id).slice(-50));
+});
+app.post('/api/panel/support', needStoreOrAdmin, async (req,res)=>{
+  const s=findStore(panelStoreId(req)); if(!s) return res.status(404).json({error:'loja não encontrada'});
+  const text=String((req.body||{}).text||'').trim().slice(0,1000);
+  if(text.length<2) return res.status(400).json({error:'escreve sua mensagem'});
+  const m={id:uid('sup'),storeId:s.id,storeName:s.name,from:'loja',text,at:new Date().toISOString(),readByAdmin:false};
+  state.supportMessages.push(m); await save(); res.json(m);
+});
+app.get('/api/admin/support', needAdmin, (req,res)=>{
+  res.json([...(state.supportMessages||[])].slice(-100).reverse());
+});
+app.post('/api/admin/support/:storeId', needAdmin, async (req,res)=>{
+  const s=findStore(req.params.storeId); if(!s) return res.status(404).json({error:'loja não encontrada'});
+  const text=String((req.body||{}).text||'').trim().slice(0,1000);
+  if(text.length<2) return res.status(400).json({error:'escreve a resposta'});
+  state.supportMessages.forEach(m=>{if(m.storeId===s.id)m.readByAdmin=true;});
+  const m={id:uid('sup'),storeId:s.id,storeName:s.name,from:'suporte',text,at:new Date().toISOString(),readByAdmin:true};
+  state.supportMessages.push(m); await save(); res.json(m);
 });
 
 /* Cardápio pelo painel da loja: dono monta/edita só os itens dele,
