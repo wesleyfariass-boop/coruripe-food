@@ -22,7 +22,7 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';set
    em dinheiro na entrega — aguardando pagamento alerta quando aprovar.
    O navegador só libera áudio depois de um toque: botão "Ativar alerta
    sonoro" destrava e testa; a escolha fica salva no aparelho. */
-let lastOrders=[], alertOrder=null, alertTimer=null, audioCtx=null;
+let lastOrders=[], alertOrder=null, alertTimer=null, audioCtx=null, pedidosData='';
 const alertOn=()=>localStorage.getItem('cf_alert_on')==='1';
 const silencedIds=()=>{try{return JSON.parse(localStorage.getItem('cf_alert_silenced')||'[]');}catch(e){return[];}};
 function silenceId(id){const s=silencedIds();if(!s.includes(id))s.push(id);
@@ -170,6 +170,11 @@ async function loadCash(){
       <label>Valor inicial em dinheiro (troco)</label>
       <input id="cash_opening" inputmode="decimal" placeholder="Ex.: 50,00">
       <button class="btn" style="background:#16a34a" onclick="openCash()">Abrir Loja</button>`)
+    +`<h4>📅 Pedidos de um dia</h4>
+      <div style="display:flex;gap:8px"><input type="date" id="pedidos_date" value="${pedidosData}" style="flex:1">
+      <button class="btn small" onclick="filtrarPedidosData()">Ver data</button>
+      <button class="btn small ghost" onclick="pedidosData='';loadCash();loadOrders()">Todos</button></div>
+      <div id="dayreportbox"></div>`
     +(d.reports.length?'<h4>Fechamentos anteriores</h4>'+d.reports.map(r=>
       line('📅 '+r.date.split('-').reverse().join('/')+' • '+r.orders+' pedidos',brl(r.total))).join(''):'');
   }catch(e){/* mantém o que está na tela */}
@@ -258,8 +263,9 @@ async function autoHours(){
 async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
 async function loadOrders(){
   refreshBalance();
-  try{const orders=await api('/api/panel/orders');
+  try{let orders=await api('/api/panel/orders');
   lastOrders=orders;checkNewOrders(orders);
+  if(pedidosData)orders=orders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData);
   $('orders').innerHTML=orders.length?orders.map(o=>`<div class="card">
     <h3>Pedido #${o.number} <span class="status ${o.status}">${LABEL[o.status]}</span></h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')}</p>
@@ -365,3 +371,11 @@ async function sendSupport(){
   }catch(e){toast(e.message);}
 }
 setInterval(()=>{if(token&&myStore)loadSupport();},20000);
+
+async function filtrarPedidosData(){
+  pedidosData=$('pedidos_date').value; if(!pedidosData)return toast('Escolhe a data.');
+  loadOrders();
+  try{const d=await api('/api/panel/cash?date='+pedidosData);const t=d.day;
+    $('dayreportbox').innerHTML=`<div class="line"><span>📅 ${pedidosData.split('-').reverse().join('/')} • ${t.orders} pedidos</span><span><b>${brl(t.total)}</b></span></div>`;
+  }catch(e){}
+}
