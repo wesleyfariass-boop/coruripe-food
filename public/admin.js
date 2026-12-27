@@ -468,9 +468,18 @@ async function courierPayoutAll(id,name,pending){
 async function toggleCourier(id,active){try{await api('/api/admin/couriers/'+id,{method:'PATCH',body:JSON.stringify({active})});viewEntregadores();}catch(e){toastError(e);}}
 async function toggleConfig(id){
   const el=$('cfg-'+id);const abrir=el.style.display==='none';
-  for(const t of ['lojas','pessoas','senha','entrega','alerta','links'])if($('cfg-'+t))$('cfg-'+t).style.display='none';
+  for(const t of ['suporte','lojas','pessoas','senha','entrega','alerta','links'])if($('cfg-'+t))$('cfg-'+t).style.display='none';
   if(!abrir)return;
   el.style.display='block';
+  if(id==='suporte'){el.innerHTML='<p class="muted">Carregando suporte…</p>';
+    try{const ms=await api('/api/admin/support');
+      const byStore={};ms.forEach(m=>{(byStore[m.storeId]=byStore[m.storeId]||{name:m.storeName,msgs:[]}).msgs.push(m);});
+      const ids=Object.keys(byStore);
+      el.innerHTML=ids.length?ids.map(id2=>{const g=byStore[id2];const thread=[...g.msgs].reverse();
+        return `<div class="card"><h3>🆘 ${esc(g.name)}</h3>`+thread.map(m=>`<div style="margin:8px 0;padding:10px 12px;border-radius:14px;background:${m.from==='suporte'?'#123a22':'#221c15'}"><b>${m.from==='suporte'?'Suporte':'Loja'}</b> <span class="muted">${new Date(m.at).toLocaleString('pt-BR')}</span><br>${esc(m.text)}</div>`).join('')
+        +`<textarea id="sup-${id2}" rows="2" placeholder="Responder pra loja..."></textarea><button class="btn green" onclick="replySupport('${id2}')">Responder</button></div>`;}).join('')
+        :'<div class="card"><p class="muted">Nenhuma loja chamou o suporte ainda.</p></div>';
+    }catch(e){el.innerHTML='<div class="card"><p class="muted">Não consegui carregar. Tenta de novo.</p></div>';}}
   if(id==='lojas'&&!el.dataset.loaded){el.innerHTML='<p class="muted">Carregando lojas…</p>';
     el.innerHTML=await lojasHtml();el.dataset.loaded='1';}
   if(id==='pessoas'){el.innerHTML='<p class="muted">Carregando pessoas…</p>';
@@ -486,6 +495,7 @@ async function viewConfig(){
   const cfg=await api('/api/admin/settings').catch(()=>({deliveryCommissionPct:20}));
   const opcao=(id,nome)=>`<button class="btn ghost" style="margin:4px 18px 10px;width:calc(100% - 36px);font-size:19px;padding:18px;text-align:left" onclick="toggleConfig('${id}')">${nome}</button><div id="cfg-${id}" style="display:none">`;
   $('view').innerHTML=`${backBtn()}<h2>⚙️ Config</h2>`
+  +opcao('suporte','🆘 Suporte das lojas')+'</div>'
   +opcao('lojas','🏪 Lojas')+'</div>'
   +opcao('pessoas','👥 Pessoas cadastradas')+'</div>'
   +opcao('senha','🔑 Trocar senha do ADM')+`<div class="card">
@@ -512,3 +522,10 @@ async function saveDeliveryPct(){
 async function changePw(){try{await api('/api/admin/password',{method:'POST',
   body:JSON.stringify({current:$('c_cur').value,next:$('c_new').value})});toast('Senha trocada!');}catch(e){toastError(e);}}
 if(token)show().catch(()=>{localStorage.removeItem('cf_admin_token');});
+
+async function replySupport(storeId){
+  const text=$('sup-'+storeId).value.trim(); if(text.length<2)return toast('Escreve a resposta.');
+  try{await api('/api/admin/support/'+storeId,{method:'POST',body:JSON.stringify({text})});
+    toast('Resposta enviada pra loja! ✅');toggleConfig('suporte');toggleConfig('suporte');
+  }catch(e){toastError(e);}
+}

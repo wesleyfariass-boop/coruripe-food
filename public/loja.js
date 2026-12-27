@@ -203,7 +203,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   $('pendingbox').innerHTML=myStore.pendingOwner
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (Pix, cartão ou dinheiro — a comissão do dinheiro acumula e desconta no próximo Pix/cartão). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
-  loadOrders();loadMp();loadItems();loadRatings();loadCash();
+  loadOrders();loadMp();loadItems();loadRatings();loadCash();loadSupport();
   setInterval(()=>{loadOrders();loadCash();},10000);
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
@@ -351,3 +351,17 @@ async function toggleItem(id,available){try{await api('/api/panel/items/'+id,{me
 async function deleteItem(id){if(!confirm('Apagar este item?'))return;
   try{await api('/api/panel/items/'+id,{method:'DELETE'});loadItems();}catch(e){toast(e.message);}}
 init();
+
+/* Suporte no painel */
+async function loadSupport(){
+  try{const ms=await api('/api/panel/support');
+    $('supportthread').innerHTML=ms.length?ms.map(m=>`<div style="margin:8px 0;padding:10px 12px;border-radius:14px;background:${m.from==='suporte'?'#123a22':'#221c15'}"><b>${m.from==='suporte'?'🆘 Suporte':'Você'}</b><br>${esc(m.text)}</div>`).join(''):'<p class="muted">Nenhuma mensagem ainda.</p>';
+  }catch(e){}
+}
+async function sendSupport(){
+  const text=$('support_text').value.trim(); if(text.length<2)return toast('Escreve sua mensagem.');
+  try{await api('/api/panel/support',{method:'POST',body:JSON.stringify({text})});
+    $('support_text').value='';toast('Mensagem enviada pro suporte! ✅');loadSupport();
+  }catch(e){toast(e.message);}
+}
+setInterval(()=>{if(token&&myStore)loadSupport();},20000);

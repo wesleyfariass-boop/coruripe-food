@@ -79,9 +79,11 @@ h2{font-size:22px}
     <button class="btn" onclick="createItem()">Adicionar item</button>
     <div id="items"></div></div>
   </div></div>
-  <div class="card" style="text-align:center;margin-top:22px"><h3>🆘 Suporte</h3>
-  <p class="muted">Precisa de ajuda com sua loja no Coruripe Food? Chama no WhatsApp.</p>
-  <a href="https://wa.me/5582993556168?text=Ol%C3%A1!%20Preciso%20de%20suporte%20com%20minha%20loja%20no%20Coruripe%20Food." target="_blank" style="text-decoration:none"><button class="btn green">💬 Chamar suporte no WhatsApp</button></a></div>
+  <div class="card" style="margin-top:22px"><h3>🆘 Suporte</h3>
+  <p class="muted">Problema na loja? Escreve aqui que o suporte do Coruripe Food responde neste painel.</p>
+  <div id="supportthread"></div>
+  <textarea id="support_text" rows="3" placeholder="Ex.: meu pedido não tocou, como ativo o som?"></textarea>
+  <button class="btn green" onclick="sendSupport()">Enviar pro suporte</button></div>
 </div>
 <div class="toast" id="toast"></div>
 <div class="neworder" id="neworder"><div class="box">
