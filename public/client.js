@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
-let cidade = localStorage.getItem('cf_cidade') || 'Coruripe';
+let cidade = 'Coruripe'; // região oculta por enquanto (Penedo/Arapiraca prontos por trás)
 const CIDADES=['Coruripe','Penedo','Arapiraca'];
 function setCidade(c){cidade=c;localStorage.setItem('cf_cidade',c);renderCidade();renderStores();}
 function renderCidade(){
@@ -11,7 +11,7 @@ function renderCidade(){
   document.title=cidade+' Food — delivery em '+cidade;
   if($('topoAddr')&&!saved.address)$('topoAddr').textContent='📍 Entregar em '+cidade+', AL';
   if($('lojasTitulo'))$('lojasTitulo').textContent='Lojas em '+cidade;
-  if($('cidades'))$('cidades').innerHTML=CIDADES.map(c=>`<button onclick="setCidade('${c}')" style="flex:1;padding:12px;border-radius:999px;border:1px solid #33291b;font-weight:800;cursor:pointer;background:${c===cidade?'#3ecf7a':'#1a1611'};color:${c===cidade?'#04150a':'#f5efe4'}">📍 ${c}</button>`).join('');
+  if($('cidades'))$('cidades').style.display='none'; if(false)$('cidades').innerHTML=CIDADES.map(c=>`<button onclick="setCidade('${c}')" style="flex:1;padding:12px;border-radius:999px;border:1px solid #33291b;font-weight:800;cursor:pointer;background:${c===cidade?'#3ecf7a':'#1a1611'};color:${c===cidade?'#04150a':'#f5efe4'}">📍 ${c}</button>`).join('');
 }
 let cart = JSON.parse(localStorage.getItem('cf_cart') || '{"storeId":null,"items":{}}');
 let payment = 'pix';
