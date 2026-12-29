@@ -1265,6 +1265,11 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
     return res.status(403).json({ error: 'pedido de outra loja: no ADM é só leitura, quem mexe é o dono no painel dele' });
   if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
+  /* Saiu pra entrega só depois que o entregador aceitar E retirar:
+     quem marca é ele ao coletar (passo coletada põe o pedido em saiu).
+     A loja não adianta essa etapa na mão. */
+  if (req.body.status === 'saiu' && !['coletada', 'chegou', 'entregue'].includes(o.delivery && o.delivery.status))
+    return res.status(400).json({ error: 'Saiu pra entrega só depois que o entregador aceitar e retirar o pedido' });
   const wasRefused = o.status === 'recusado';
   o.status = req.body.status;
   offerCourierIfReady(o); // pronto/saiu: entregador acionado automaticamente
@@ -1646,9 +1651,9 @@ app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) =>
   res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
 });
 /* Loja chama entregador na mão pra pedido pago (Pix/cartão) ou em
-   dinheiro (paga na entrega) em aceito/preparando/pronto/saiu — o
-   automático já oferta em pronto/saiu; o botão cobre chamar mais cedo,
-   rechamar depois de cancelar e pedido que já estava em saiu. */
+   dinheiro (paga na entrega), só DEPOIS do pedido pronto (ou em saiu,
+   pedido antigo) — o automático já oferta no pronto; o botão cobre
+   rechamar depois de cancelar a oferta. Antes do pronto não chama. */
 app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
@@ -1658,8 +1663,8 @@ app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res
     return res.status(403).json({ error: 'quem chama o entregador é o dono da loja, no painel dele' });
   if (o.paymentStatus !== 'pago' && !isCashOrder(o))
     return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago (ou em dinheiro na entrega)' });
-  if (!['aceito', 'preparando', 'pronto', 'saiu'].includes(o.status))
-    return res.status(400).json({ error: 'aceita o pedido primeiro, depois chama o entregador' });
+  if (!['pronto', 'saiu'].includes(o.status))
+    return res.status(400).json({ error: 'só chama o entregador depois que o pedido estiver pronto' });
   if (o.delivery && o.delivery.status !== 'cancelada')
     return res.status(409).json({ error: 'já tem entregador chamado pra esse pedido' });
   createDeliveryOffer(o, false);
