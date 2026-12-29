@@ -42,7 +42,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'coruripe123';
 const TOKEN_SECRET = process.env.TOKEN_SECRET || 'coruripe-food-troque-este-segredo';
 const BAIRROS = { 'Pindorama': 3, 'Botafogo': 7, 'Santa Terezinha': 8, 'Bom Sucesso': 7 };
-const STATUS = ['recebido', 'aceito', 'preparando', 'saiu', 'entregue', 'recusado'];
+const STATUS = ['recebido', 'aceito', 'preparando', 'pronto', 'saiu', 'entregue', 'recusado'];
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const uid = (p) => p + '_' + crypto.randomBytes(6).toString('hex');
@@ -583,6 +583,25 @@ const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status
   method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
   installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : o;
 const findStore = (id) => state.stores.find((s) => s.id === id);
+/* Pedido pronto aciona o entregador sozinho (pedido do Wesley,
+   2026-12-29): ao entrar em pronto (ou pular direto pra saiu),
+   pedido pago ou em dinheiro já nasce ofertado pros entregadores
+   online — sem depender do botão manual, que só existia em
+   aceito/preparando e o pedido avançava pra saiu/entregue sem oferta
+   nenhuma chegar. Oferta cancelada na mão NÃO reaciona sozinha (a loja
+   cancelou por algum motivo; o botão manual volta a chamar). */
+const createDeliveryOffer = (o, auto) => {
+  o.delivery = { status: 'ofertada', courierId: null, courierName: '',
+    courierWhatsapp: '', offeredAt: new Date().toISOString(),
+    payoutStatus: 'pendente', paidAt: null, auto: !!auto };
+};
+const offerCourierIfReady = (o) => {
+  if (!['pronto', 'saiu'].includes(o.status)) return false;
+  if (o.paymentStatus !== 'pago' && !isCashOrder(o)) return false;
+  if (o.delivery) return false;
+  createDeliveryOffer(o, true);
+  return true;
+};
 /* Trava das rotas /api/panel/*: token de ADM não é atalho pra editar a
    loja dos outros (só SENSHI e loja ainda não reivindicada). O dono, com
    token da loja dele, segue editando tudo no painel. Retorna true se barrou. */
@@ -629,6 +648,7 @@ function mpApplyPaymentStatus(order, status) {
   order.mp.status = status;
   const acc = order.accumulatedCommission;
   if (status === 'approved') { order.paymentStatus = 'pago'; order.paidAt = order.paidAt || new Date().toISOString();
+    offerCourierIfReady(order); // já estava pronto/saiu esperando pagar: oferta sai agora
     if (order.couponId && !order.couponCounted) { order.couponCounted = true; couponCountUse(order, 1); }
     /* Só agora o acumulado do dinheiro baixa de verdade. */
     if (acc && acc.status === 'reservada') { acc.status = 'descontada'; acc.settledAt = new Date().toISOString(); } }
@@ -1247,6 +1267,7 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   if (!STATUS.includes((req.body || {}).status)) return res.status(400).json({ error: 'etapa inválida' });
   const wasRefused = o.status === 'recusado';
   o.status = req.body.status;
+  offerCourierIfReady(o); // pronto/saiu: entregador acionado automaticamente
   /* Dinheiro recusado pela loja não gera comissão acumulada (o saldo é
      derivado e ignora recusado) e devolve o uso do cupom; se voltar
      atrás, conta de novo. */
@@ -1624,8 +1645,10 @@ app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) =>
   await save();
   res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
 });
-/* Loja chama entregador pra pedido pago (Pix/cartão) ou em dinheiro
-   (paga na entrega) e aceito/preparando. */
+/* Loja chama entregador na mão pra pedido pago (Pix/cartão) ou em
+   dinheiro (paga na entrega) em aceito/preparando/pronto/saiu — o
+   automático já oferta em pronto/saiu; o botão cobre chamar mais cedo,
+   rechamar depois de cancelar e pedido que já estava em saiu. */
 app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res) => {
   const o = state.orders.find((x) => x.id === req.params.id);
   if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
@@ -1635,13 +1658,11 @@ app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res
     return res.status(403).json({ error: 'quem chama o entregador é o dono da loja, no painel dele' });
   if (o.paymentStatus !== 'pago' && !isCashOrder(o))
     return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago (ou em dinheiro na entrega)' });
-  if (!['aceito', 'preparando'].includes(o.status))
+  if (!['aceito', 'preparando', 'pronto', 'saiu'].includes(o.status))
     return res.status(400).json({ error: 'aceita o pedido primeiro, depois chama o entregador' });
   if (o.delivery && o.delivery.status !== 'cancelada')
     return res.status(409).json({ error: 'já tem entregador chamado pra esse pedido' });
-  o.delivery = { status: 'ofertada', courierId: null, courierName: '',
-    courierWhatsapp: '', offeredAt: new Date().toISOString(),
-    payoutStatus: 'pendente', paidAt: null };
+  createDeliveryOffer(o, false);
   await save();
   const online = (state.couriers || []).filter(courierOnlineNow).length;
   res.json({ order: panelOrder(o), couriersOnline: online });
