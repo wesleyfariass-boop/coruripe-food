@@ -5,7 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 let token = localStorage.getItem('cf_admin_token') || '';
 let stores = [], currentTab = 'pedidos', adminOrders = [], pedidosData = new Date().toLocaleDateString('en-CA',{timeZone:'America/Maceio'});
 function printOrder(id){const o=adminOrders.find(x=>x.id===id);if(o)printComanda(o,o.storeName);}
-const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu', entregue:'Entregue', recusado:'Recusado' };
+const LABEL = { recebido:'Recebido', aceito:'Aceito', preparando:'Preparação', pronto:'Pedido pronto', saiu:'Saiu pra entrega', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
 function toastError(e){const m=String((e&&e.message)||'');
   const tecnica=/maximum call stack|failed to fetch|network|load failed|unexpected|syntaxerror|typeerror|rangeerror|referenceerror|json/i.test(m);
@@ -210,8 +210,9 @@ function checkNewOrders(orders){
   document.title='🔔 ('+queue.length+') Pedido novo! — Coruripe Food';
   startAlertSound();}
 async function setOrderStatus(id,status){
-  try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});
-    toast(status==='aceito'?'✅ Pedido aceito!':status==='recusado'?'Pedido recusado.':'Etapa atualizada.');
+  try{const o=await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});
+    toast(o.delivery&&o.delivery.status==='ofertada'?'🛵 Entregador acionado! Oferta enviada pros online.'
+      :status==='aceito'?'✅ Pedido aceito!':status==='recusado'?'Pedido recusado.':'Etapa atualizada.');
     if(currentTab==='pedidos')tab('pedidos');else pollOrders();
   }catch(e){toastError(e);}}
 async function acceptNewOrder(){if(!alertOrder)return;const id=alertOrder.id;
@@ -288,8 +289,8 @@ async function viewPedidos(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
-    <div class="row">${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparando']],preparando:[['saiu','🛵 Saiu pra entrega']],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
-    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    <div class="row">${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparação']],preparando:[['pronto','✅ Pedido pronto']],pronto:[['saiu','🛵 Saiu pra entrega']],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
+    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando','pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}

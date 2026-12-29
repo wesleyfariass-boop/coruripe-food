@@ -473,7 +473,7 @@ load().catch((e) => toast(e.message));
 
 // ---------- acompanhar pedido + avaliar a loja ----------
 const ORDER_LABEL = { recebido: 'Pedido recebido', aceito: 'Loja aceitou',
-  preparando: 'Preparando', saiu: 'Saiu pra entrega', entregue: 'Entregue', recusado: 'Recusado' };
+  preparando: 'Preparação', pronto: 'Pedido pronto', saiu: 'Saiu pra entrega', entregue: 'Entregue', recusado: 'Recusado' };
 function stopTracking() { if (trackTimer) { clearInterval(trackTimer); trackTimer = null; } }
 async function openTracking(orderId) {
   stopPix(); stopTracking(); rateStars = 0;
@@ -486,7 +486,7 @@ async function openTracking(orderId) {
     try { o = await api('/api/orders/' + id); }
     catch (e) { $('sheetbox').innerHTML = '<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button><p class="muted">Não consegui carregar o pedido.</p>'
       + '<button class="btn ghost" onclick="closeSheet()">Fechar</button>'; stopTracking(); return; }
-    const steps = ['recebido', 'aceito', 'preparando', 'saiu', 'entregue'];
+    const steps = ['recebido', 'aceito', 'preparando', 'pronto', 'saiu', 'entregue'];
     const idx = steps.indexOf(o.status);
     $('sheetbox').innerHTML = `<button class="back" onclick="closeSheet();back()" aria-label="Voltar para as lojas">← Lojas</button>
       <h2 style="margin:0 0 6px">Pedido #${o.number} — ${esc(o.storeName)}</h2>

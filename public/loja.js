@@ -11,9 +11,10 @@ const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_store_token') || '';
 let myStore = JSON.parse(localStorage.getItem('cf_store') || 'null');
-const NEXT = { recebido: [['aceito','✅ Aceitar'],['recusado','Recusar']], aceito: [['preparando','👨‍🍳 Preparando']],
-  preparando: [['saiu','🛵 Saiu pra entrega']], saiu: [['entregue','✅ Entregue']], entregue: [], recusado: [] };
-const LABEL = { recebido:'Novo', aceito:'Aceito', preparando:'Preparando', saiu:'Saiu pra entrega', entregue:'Entregue', recusado:'Recusado' };
+const NEXT = { recebido: [['aceito','✅ Aceitar'],['recusado','Recusar']], aceito: [['preparando','👨‍🍳 Preparação']],
+  preparando: [['pronto','✅ Pedido pronto']], pronto: [['saiu','🛵 Saiu pra entrega']],
+  saiu: [['entregue','✅ Entregue']], entregue: [], recusado: [] };
+const LABEL = { recebido:'Recebido', aceito:'Aceito', preparando:'Preparação', pronto:'Pedido pronto', saiu:'Saiu pra entrega', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600);}
 
 /* ---------- Alerta sonoro de pedido novo ----------
@@ -261,7 +262,9 @@ async function autoHours(){
     localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
     toast(myStore.open?'Voltou ao automático: loja aberta pelo horário.':'Voltou ao automático: abre às '+myStore.opensAt+'.');
   }catch(e){toast(e.message);}}
-async function setStatus(id,status){try{await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});loadOrders();}catch(e){toast(e.message);}}
+async function setStatus(id,status){try{const o=await api('/api/panel/orders/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});
+  if(o.delivery&&o.delivery.status==='ofertada')toast('🛵 Entregador acionado! Oferta enviada pros online.');
+  loadOrders();}catch(e){toast(e.message);}}
 async function loadOrders(){
   refreshBalance();
   try{let orders=await api('/api/panel/orders');
@@ -285,7 +288,7 @@ async function loadOrders(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<br>⏳ Se este pagamento aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}</p>
     ${deliveryHtml(o)}
     <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
-    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando','pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
