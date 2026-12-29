@@ -12,7 +12,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 let token = localStorage.getItem('cf_store_token') || '';
 let myStore = JSON.parse(localStorage.getItem('cf_store') || 'null');
 const NEXT = { recebido: [['aceito','✅ Aceitar'],['recusado','Recusar']], aceito: [['preparando','👨‍🍳 Preparação']],
-  preparando: [['pronto','✅ Pedido pronto']], pronto: [['saiu','🛵 Saiu pra entrega']],
+  preparando: [['pronto','✅ Pedido pronto']], pronto: [],
   saiu: [['entregue','✅ Entregue']], entregue: [], recusado: [] };
 const LABEL = { recebido:'Recebido', aceito:'Aceito', preparando:'Preparação', pronto:'Pedido pronto', saiu:'Saiu pra entrega', entregue:'Entregue', recusado:'Recusado' };
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2600);}
@@ -287,9 +287,9 @@ async function loadOrders(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<br>✅ Neste pagamento também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<br>⏳ Se este pagamento aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}</p>
     ${deliveryHtml(o)}
-    <div class="row">${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
-    ${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['aceito','preparando','pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    <div class="row">${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
+    ${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
     ${o.delivery&&o.delivery.status==='entregue'&&o.delivery.payoutStatus!=='pago'
