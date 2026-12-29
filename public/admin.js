@@ -19,7 +19,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   stores=await api('/api/admin/stores');renderOpenToggle();tab(currentTab);pollOrders();document.addEventListener('pointerdown',()=>{if(alertOn()){ensureAudio();if(alertOrder&&!alertTimer)startAlertSound();}});}
 const backBtn=()=>`<button class="back" onclick="tab('pedidos')" aria-label="Voltar para Pedidos">← Pedidos</button>`;
 function tab(t){currentTab=t;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.tab===t));
-  return ({lojas:viewLojas,pedidos:viewPedidos,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
+  return ({lojas:viewLojas,pedidos:viewPedidos,caixa:viewCaixa,comissao:viewComissao,cupons:viewCupons,anuncios:viewAnuncios,entregadores:viewEntregadores,config:viewConfig}[t])().catch(e=>toastError(e));}
 
 let showCreate=false;
 const adminEditable=s=>!!(s.adminEditable??(s.id==='senshi'||!!s.mustChangePassword));
@@ -28,7 +28,7 @@ async function lojasHtml(){
   const pending=stores.filter(s=>s.pendingOwner);
   const active=stores.filter(s=>!s.pendingOwner);
   const card=(s,sec='')=>`<div class="card"${s.id==='senshi'?' onclick="tab(\'pedidos\')" style="cursor:pointer"':''}>
-      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.id==='senshi'?' <span class="badge">TOCA PRA ABRIR PEDIDOS E CAIXA</span>':''}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
+      <h3>${esc(s.emoji||'🍽️')} ${esc(s.name)}${s.id==='senshi'?' <span class="badge">TOCA PRA ABRIR PEDIDOS</span>':''}${s.pendingOwner?'<span class="badge">AGUARDANDO APROVAÇÃO</span>':s.isExample?'<span class="badge">EXEMPLO</span>':''}${!(s.paymentEnabled??s.mpConnected)?'<span class="badge">⚠️ SEM MERCADO PAGO — NÃO RECEBE PEDIDO</span>':''}</h3>
       <p class="muted">${esc(s.category)} • ${s.ratingCount>0?'★ '+String(s.rating).replace('.',',')+' ('+s.ratingCount+' avaliações)':'sem avaliações ainda'}${s.topRated?' • ⭐ mais bem avaliada':''} • comissão ${s.commissionPct}% • ${s.pendingOwner?'🟡 EM BREVE — falta você aprovar':s.open?'🟢 aberta':'🔴 fechada'+(s.opensAt&&s.manualOverride!==false&&s.scheduleOpen===false?' — abre às '+esc(s.opensAt):'')}<br>
       ${s.ownerName?'👤 Dono: '+esc(s.ownerName)+'<br>':''}
       ${s.claimPassword?'🔑 <b>Senha temporária pro dono: '+esc(s.claimPassword)+'</b> — manda pra ele entrar em /loja, escolher a loja e trocar a senha no primeiro acesso.<br>':s.mustChangePassword?'🔑 Dono ainda não trocou a senha temporária.<br>':''}
@@ -230,14 +230,11 @@ async function pollOrders(){if(!token)return;
   }catch(e){/* rede falhou: tenta no próximo ciclo */}}
 if(typeof setInterval!=='undefined')setInterval(pollOrders,10000);
 
-async function viewPedidos(){
-  let [orders,cash]=await Promise.all([api('/api/panel/orders'),
-    api('/api/panel/cash?storeId=senshi').catch(()=>null)]);
-  adminOrders=orders.filter(o=>o.storeId==='senshi');
-  orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
-  let caixa='';
-  if(cash){const t=cash.today,reg=cash.register||{open:false};
-    caixa=`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
+async function viewCaixa(){
+  const cash=await api('/api/panel/cash?storeId=senshi').catch(()=>null);
+  if(!cash){$('view').innerHTML=backBtn()+'<h2>Caixa de hoje — SENSHI</h2><div class="empty">Não consegui carregar o caixa. Tenta de novo.</div>';return;}
+  const t=cash.today,reg=cash.register||{open:false};
+  $('view').innerHTML=backBtn()+`<h2>Caixa de hoje — SENSHI</h2><div class="card"><h3>Caixa do dia</h3>
       <div style="display:flex;gap:10px;margin:10px 0">
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Vendido hoje</div><b style="font-size:26px">${brl(t.total)}</b></div>
         <div style="flex:1;background:#241d12;border-radius:16px;padding:14px"><div class="muted">Pedidos hoje</div><b style="font-size:26px">${t.orders}</b></div></div>`
@@ -264,9 +261,14 @@ async function viewPedidos(){
         <div id="dayreportbox"></div>`
       +(cash.reports&&cash.reports.length?'<h4>Fechamentos anteriores</h4>'+cash.reports.map(r=>
         `<div class="line"><span>📅 ${r.date.split('-').reverse().join('/')} • ${r.orders} pedidos</span><span>${brl(r.total)}</span></div>`).join(''):'')
-      +'</div>';}
+      +'</div>';
+}
+async function viewPedidos(){
+  let orders=await api('/api/panel/orders');
+  adminOrders=orders.filter(o=>o.storeId==='senshi');
+  orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
   checkNewOrders(adminOrders);
-  $('view').innerHTML=backBtn()+caixa+`<h2>Pedidos do SENSHI</h2>
+  $('view').innerHTML=`<h2>Pedidos do SENSHI</h2>
   <div class="card"><h3>📅 Pedidos de um dia</h3>
   <div style="display:flex;gap:8px"><input type="date" id="pedidos_date" value="${pedidosData}" style="flex:1">
   <button class="btn small" onclick="filtrarPedidosData()">Ver data</button>
@@ -292,12 +294,12 @@ async function viewPedidos(){
 async function openCashAdmin(){
   try{await api('/api/panel/cash/open',{method:'POST',
     body:JSON.stringify({storeId:'senshi',openingAmount:($('cash_opening')||{}).value||'0'})});
-    toast('🟢 Caixa aberto! SENSHI recebendo pedidos.');viewPedidos();
+    toast('🟢 Caixa aberto! SENSHI recebendo pedidos.');viewCaixa();
   }catch(e){toastError(e);}}
 async function closeCashAdmin(){
   if(!confirm('Fechar o caixa de hoje? Salva o relatório e fecha o SENSHI no app.'))return;
   try{await api('/api/panel/cash/close',{method:'POST',body:JSON.stringify({storeId:'senshi'})});
-    toast('🧾 Caixa fechado e relatório salvo.');viewPedidos();
+    toast('🧾 Caixa fechado e relatório salvo.');viewCaixa();
   }catch(e){toastError(e);}}
 async function loadReport(period){
   try{const d=await api('/api/admin/commission?period='+period);
