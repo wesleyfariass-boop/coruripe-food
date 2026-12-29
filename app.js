@@ -33,6 +33,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const mp = require('./mp');
+const QRCode = require('qrcode');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -577,11 +578,59 @@ const publicStore = (s, admin, extra) => { const { passwordHash, mp: mpConn, own
        token da loja continua nunca saindo daqui. */
     mpCardEnabled: !!(mpConn && mpConn.accessToken && mp.cardConfigured()),
     mpCardPublicKey: (mpConn && mpConn.accessToken && mp.cardConfigured()) ? mp.publicKey() : '' }; };
+
+/* Pix do entregador no fim da corrida (pedido do Wesley, 2026-12-29):
+   corrida entregue e repasse pendente -> painel da loja/ADM mostra
+   chave, valor e QR Pix (BR Code estático com valor) pra loja pagar,
+   ou marca pago em dinheiro. */
+const pixField=(id,v)=>id+String(v.length).padStart(2,'0')+v;
+const normPixKey=(k)=>{k=String(k||'').trim();if(!k)return '';
+  if(k.includes('@'))return k.toLowerCase();
+  const d=k.replace(/\D/g,'');
+  if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k))return k.toLowerCase();
+  if(d.length===11&&/^[1-9]{2}9/.test(d))return '+55'+d; /* celular */
+  if(d.length===13&&d.startsWith('55'))return '+'+d;
+  if(d.length===10)return '+55'+d;
+  return d||k;};
+const normPixText=(t,max)=>(String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  .toUpperCase().replace(/[^A-Z0-9 ]/g,'').trim().slice(0,max)||'ENTREGADOR');
+function pixPayload(key,amount,name){
+  const gui=pixField('00','br.gov.bcb.pix')+pixField('01',normPixKey(key));
+  let p=pixField('00','01')+pixField('26',gui)+pixField('52','0000')
+    +pixField('53','986')+pixField('54',Number(amount||0).toFixed(2))
+    +pixField('58','BR')+pixField('59',normPixText(name,25))
+    +pixField('60','CORURIPE')+pixField('62',pixField('05','***'))+'6304';
+  let crc=0xFFFF;
+  for(const ch of p){crc^=ch.charCodeAt(0)<<8;
+    for(let i=0;i<8;i++)crc=(crc&0x8000)?((crc<<1)^0x1021):(crc<<1),crc&=0xFFFF;}
+  return p+crc.toString(16).toUpperCase().padStart(4,'0');}
+function pixQrSvg(payload){
+  try{const qr=QRCode.create(payload,{errorCorrectionLevel:'M'});
+    const n=qr.modules.size,data=qr.modules.data;let rects='';
+    for(let y=0;y<n;y++)for(let x=0;x<n;x++)
+      if(data[y*n+x])rects+='<rect x="'+(x+2)+'" y="'+(y+2)+'" width="1" height="1"/>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+(n+4)+' '+(n+4)
+      +'" width="210" height="210" role="img" aria-label="QR Code Pix do entregador">'
+      +'<rect width="100%" height="100%" fill="#fff"/><g fill="#000">'+rects+'</g></svg>';
+  }catch(e){return '';}}
 /* Pedido sem o QR/copia-e-cola (isso só vai pro cliente que fez o pedido)
    e sem token/CPF do cartão (nunca são salvos). */
-const panelOrder = (o) => o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
-  method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
-  installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : o;
+const panelOrder = (o) => {
+  let out = o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
+    method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
+    installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : { ...o };
+  const d = o.delivery;
+  if (d && d.courierId) {
+    const courier = (state && state.couriers || []).find((c) => c.id === d.courierId);
+    const pixKey = d.courierPixKey || (courier && courier.pixKey) || '';
+    out.delivery = { ...d, courierPixKey: pixKey };
+    if (d.status === 'entregue' && d.payoutStatus !== 'pago' && pixKey && o.courierAmount > 0) {
+      const payload = pixPayload(pixKey, o.courierAmount, d.courierName);
+      out.delivery.courierPixPayload = payload;
+      out.delivery.courierPixQrSvg = pixQrSvg(payload);
+    }
+  }
+  return out; };
 const findStore = (id) => state.stores.find((s) => s.id === id);
 /* Pedido pronto aciona o entregador sozinho (pedido do Wesley,
    2026-12-29): ao entrar em pronto (ou pular direto pra saiu),
@@ -1514,10 +1563,12 @@ const courierOnlineNow = (c) => !!c.online
 function courierEarnings(courierId) {
   const done = state.orders.filter((o) => o.delivery
     && o.delivery.courierId === courierId && o.delivery.status === 'entregue');
-  const today = new Date().toISOString().slice(0, 10);
+  const dayBrt = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Maceio' });
+  const today = dayBrt(new Date().toISOString());
   const sum = (list) => money(list.reduce((a, o) => a + (o.courierAmount || 0), 0));
-  return { deliveries: done.length,
-    today: sum(done.filter((o) => (o.delivery.deliveredAt || '').startsWith(today))),
+  const doneToday = done.filter((o) => o.delivery.deliveredAt && dayBrt(o.delivery.deliveredAt) === today);
+  return { deliveries: done.length, todayDeliveries: doneToday.length,
+    today: sum(doneToday),
     total: sum(done),
     pending: sum(done.filter((o) => o.delivery.payoutStatus !== 'pago')),
     received: sum(done.filter((o) => o.delivery.payoutStatus === 'pago')) };
@@ -1539,6 +1590,7 @@ const deliveryView = (o) => ({ orderId: o.id, number: o.number, storeName: o.sto
   customerName: o.customerName, customerWhatsapp: o.whatsapp,
   address: o.address, bairro: o.bairro, reference: o.reference || '',
   courierAmount: o.courierAmount || 0, status: o.delivery.status,
+  payment: o.payment, total: o.total, changeFor: o.changeFor || null,
   payoutStatus: o.delivery.payoutStatus || 'pendente' });
 
 const courierHits = new Map();
@@ -1630,6 +1682,7 @@ app.post('/api/courier/offers/:orderId/accept', needCourier, async (req, res) =>
   o.delivery.courierId = req.courier.id;
   o.delivery.courierName = req.courier.name;
   o.delivery.courierWhatsapp = req.courier.whatsapp;
+  o.delivery.courierPixKey = req.courier.pixKey || '';
   o.delivery.acceptedAt = new Date().toISOString();
   await save();
   res.json({ delivery: deliveryView(o) });
@@ -1646,7 +1699,11 @@ app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) =>
   const nowIso = new Date().toISOString();
   if (step === 'coletada') { o.delivery.collectedAt = nowIso; o.status = 'saiu'; }
   if (step === 'chegou') o.delivery.arrivedAt = nowIso;
-  if (step === 'entregue') { o.delivery.deliveredAt = nowIso; o.status = 'entregue'; }
+  if (step === 'entregue') { o.delivery.deliveredAt = nowIso; o.status = 'entregue';
+    /* Cliente em dinheiro: entregador confirma 'pago em dinheiro' e
+       finaliza; ganho entra no acumulado do dia (courierEarnings). */
+    if (isCashOrder(o) && (req.body || {}).paidCash) {
+      o.delivery.cashCollected = true; o.delivery.cashCollectedAt = nowIso; } }
   await save();
   res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
 });
@@ -1695,6 +1752,7 @@ app.post('/api/panel/orders/:id/courier-payout', needStoreOrAdmin, async (req, r
   if (!o.delivery || o.delivery.status !== 'entregue')
     return res.status(400).json({ error: 'só marca repasse de corrida entregue' });
   o.delivery.payoutStatus = 'pago';
+  o.delivery.payoutMethod = (req.body || {}).method === 'dinheiro' ? 'dinheiro' : 'pix';
   o.delivery.paidAt = new Date().toISOString();
   await save();
   res.json({ order: panelOrder(o) });
