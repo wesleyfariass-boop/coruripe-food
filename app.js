@@ -147,7 +147,7 @@ function italianBoxStoreAndItems() {
      dia: entra 11:00–22:00 como base e o dono ajusta no painel. */
   const store = { id: 'italianbox', name: 'ITALIANBOX', category: 'Massas', emoji: '🍝',
     description: 'Massas italianas — Lagoa do Pau', ownerName: '', whatsapp: '', pixKey: '',
-    commissionPct: 10, deliveryTime: '', rating: null, image: '',
+    commissionPct: 7, deliveryTime: '', rating: null, image: '',
     address: 'Lagoa do Pau, Coruripe - AL', instagram: '',
     hours: 'dom e ter a sáb 11:00–14:30 e 18:00–22:00 (segunda fechado)',
     opensAt: '11:00', closesAt: '22:00', manualOverride: null,
@@ -762,7 +762,7 @@ app.get('/api/stores', (req, res) => res.json(
 /* Cadastro público: qualquer dono cadastra a própria loja sozinho.
    Nasce PENDENTE (pendingOwner/EM BREVE, sem pedido) até o Wesley
    aprovar/ativar no ADM — protege contra cadastro falso. Comissão
-   padrão 10%. Dono já entra no painel /loja com a senha que criou,
+   padrão 7%. Dono já entra no painel /loja com a senha que criou,
    monta o cardápio e conecta o Mercado Pago enquanto aguarda. */
 const signupHits = new Map(); // ip -> [timestamps], limite simples anti-abuso
 app.post('/api/stores/signup', async (req, res) => {
@@ -797,7 +797,7 @@ app.post('/api/stores/signup', async (req, res) => {
   const city=['Coruripe','Penedo','Arapiraca'].includes(b.city)?b.city:'Coruripe';
   const store = { id, name, category, emoji, city, description: '', ownerName,
     whatsapp, pixKey: String(b.pixKey || '').trim().slice(0, 120),
-    commissionPct: 10, deliveryTime: '30-45 min', rating: null, image: '',
+    commissionPct: 7, deliveryTime: '30-45 min', rating: null, image: '',
     address: '', instagram: '', hours: '', isExample: false,
     opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     pendingOwner: true, open: false, sort: 50, signupAt: new Date().toISOString(),
