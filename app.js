@@ -326,7 +326,47 @@ async function save() {
   await pool.query('INSERT INTO cf_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
     [JSON.stringify(state)]);
 }
-const ready = async (req, res, next) => { try { await reloadState(); next(); } catch (e) { res.status(500).json({ error: 'banco indisponível' }); } };
+/* O estado é um JSON inteiro: duas requisições ao mesmo tempo (poll do
+   entregador /me + /offers, poll do ADM, loja marcando pronto) liam a
+   mesma cópia velha e a última a salvar apagava o que a outra gravou —
+   o entregador ligava o online e o heartbeat do poll seguinte salvava
+   por cima com online=false, ou a oferta do pedido pronto sumia do
+   banco e nunca aparecia pra ele (2026-12-29). Por isso /api roda UMA
+   requisição por vez: fila na instância + advisory lock no Postgres
+   entre instâncias da Vercel, do reload até a resposta terminar. */
+let apiQueue = Promise.resolve();
+const ready = (req, res, next) => {
+  let releaseQueue;
+  const mine = new Promise((resolve) => { releaseQueue = resolve; });
+  const prev = apiQueue;
+  apiQueue = prev.then(() => mine);
+  prev.then(async () => {
+    let client = null;
+    try {
+      if (pool) {
+        client = await pool.connect();
+        await client.query('SELECT pg_advisory_lock($1)', [727001]);
+      }
+      await reloadState();
+    } catch (e) {
+      if (client) client.release(true);
+      releaseQueue();
+      return res.status(500).json({ error: 'banco indisponível' });
+    }
+    let done = false;
+    const finish = async () => {
+      if (done) return; done = true;
+      if (client) {
+        try { await client.query('SELECT pg_advisory_unlock($1)', [727001]); client.release(); }
+        catch (e) { client.release(true); } // derruba a conexão: o lock cai junto
+      }
+      releaseQueue();
+    };
+    res.on('finish', finish);
+    res.on('close', finish);
+    next();
+  });
+};
 app.use('/api', ready);
 
 // ---------- auth ----------
@@ -1631,7 +1671,7 @@ app.post('/api/courier/signup', async (req, res) => {
   await save();
   res.status(201).json({ token: makeToken('courier', courier.id), courier: publicCourier(courier) });
 });
-app.post('/api/courier/login', (req, res) => {
+app.post('/api/courier/login', async (req, res) => {
   const b = req.body || {};
   let whatsapp = String(b.whatsapp || '').replace(/\D/g, '');
   if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = '55' + whatsapp;
@@ -1639,6 +1679,10 @@ app.post('/api/courier/login', (req, res) => {
   if (!courier || sha(b.password || '') !== courier.passwordHash)
     return res.status(401).json({ error: 'WhatsApp ou senha incorreta' });
   if (courier.active === false) return res.status(403).json({ error: 'cadastro desativado — fala com o dono do app' });
+  /* Login conta como sinal de vida: sem isto o lastSeenAt ficava da data
+     do cadastro e o primeiro poll salvava o estado inteiro por cima. */
+  courier.lastSeenAt = new Date().toISOString();
+  await save();
   res.json({ token: makeToken('courier', courier.id), courier: publicCourier(courier) });
 });
 async function courierHeartbeat(courier) {
