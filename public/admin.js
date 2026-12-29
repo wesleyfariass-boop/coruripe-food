@@ -11,8 +11,9 @@ function toastError(e){const m=String((e&&e.message)||'');
   const tecnica=/maximum call stack|failed to fetch|network|load failed|unexpected|syntaxerror|typeerror|rangeerror|referenceerror|json/i.test(m);
   toast(!m||tecnica?'Deu um erro aqui. Tenta de novo.':m);}
 window.addEventListener('unhandledrejection',e=>toastError(e.reason));
-async function api(p,opts={}){let r;try{r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}catch(e){if((!opts.method||opts.method==='GET')&&!opts._retry){await new Promise(x=>setTimeout(x,800));return api(p,{...opts,method:'GET',_retry:1});}throw e;}}
+async function api(p,opts={}){let r;const ctl=typeof AbortController!=='undefined'?new AbortController():null;const timer=ctl?setTimeout(()=>ctl.abort(),15000):null;
+  try{r=await fetch(p,{...opts,signal:ctl?ctl.signal:undefined,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
+  const d=await r.json().catch(()=>({}));clearTimeout(timer);if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}catch(e){clearTimeout(timer);if((!opts.method||opts.method==='GET')&&!opts._retry){await new Promise(x=>setTimeout(x,800));return api(p,{...opts,method:'GET',_retry:1});}throw e;}}
 async function login(){try{const d=await api('/api/admin/login',{method:'POST',body:JSON.stringify({password:$('pw').value})});
   token=d.token;localStorage.setItem('cf_admin_token',token);show();}catch(e){toastError(e);}}
 async function show(){$('login').style.display='none';$('app').style.display='block';
@@ -265,7 +266,12 @@ async function viewCaixa(){
       +'</div>';
 }
 async function viewPedidos(){
-  let orders=await api('/api/panel/orders');
+  // nunca tela vazia: mostra carregando e, se falhar, erro com botão de tentar
+  if(!$('view').innerHTML.trim())$('view').innerHTML='<h2>Pedidos do SENSHI</h2><div class="card"><p class="muted">Carregando pedidos…</p></div>';
+  let orders;
+  try{orders=await api('/api/panel/orders');}catch(e){
+    $('view').innerHTML='<h2>Pedidos do SENSHI</h2><div class="card"><p>Não consegui carregar os pedidos.</p><button class="btn" onclick="viewPedidos()">Tentar de novo</button></div>';
+    throw e;}
   adminOrders=orders.filter(o=>o.storeId==='senshi');
   orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
   checkNewOrders(adminOrders);
