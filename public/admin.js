@@ -284,18 +284,17 @@ async function viewPedidos(){
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
     ${o.discount?`<div class="line"><span>🎟️ Cupom ${esc(o.couponCode)}</span><span>−${brl(o.discount)}</span></div>`:''}
-    ${o.delivery&&o.delivery.status!=='cancelada'?`<p class="muted">${({ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',aceita:'🛵 Entregador aceitou, vem retirar',coletada:'🛵 Saiu com o entregador',chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregue pelo entregador'}[o.delivery.status]||esc(o.delivery.status))}${o.delivery.courierName?' • <b>'+esc(o.delivery.courierName)+'</b>':''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • repasse feito':' • repasse pendente'):''}</p>`:''}
+    ${o.delivery&&o.delivery.status!=='cancelada'?`<p class="muted">${({ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',aceita:'🛵 Entregador aceitou, vem retirar',coletada:'🛵 Saiu com o entregador',chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregue pelo entregador'}[o.delivery.status]||esc(o.delivery.status))}${o.delivery.courierName?' • <b>'+esc(o.delivery.courierName)+'</b>':''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • repasse feito'+(o.delivery.payoutMethod==='dinheiro'?' em dinheiro':' no Pix'):' • repasse pendente'):''}</p>`:''}
     ${o.payment==='dinheiro'?`<p class="muted">💵 Dinheiro na entrega${o.changeFor?' • troco pra '+brl(o.changeFor)+' (volta '+brl(o.changeFor-o.total)+')':' • sem troco'}${o.status!=='recusado'?' • comissão de '+brl((o.commissionAmount||0)+(o.deliveryCommissionAmount||0))+' <b>acumulada</b> pra descontar no próximo Pix/cartão':''}</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
+    ${o.delivery&&o.delivery.status==='entregue'&&o.delivery.payoutStatus!=='pago'?courierPayHtml(o):''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
     <div class="row">${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparação']],preparando:[['pronto','✅ Pedido pronto']],pronto:[],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
-    ${o.delivery&&o.delivery.status==='entregue'&&o.delivery.payoutStatus!=='pago'
-      ?`<button class="btn small" onclick="courierPayout('${o.id}')">💸 Já fiz o Pix do entregador (${brl(o.courierAmount)})</button>`:''}
     <button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
@@ -303,9 +302,31 @@ async function callCourier(id){try{const d=await api('/api/panel/orders/'+id+'/c
   toast(d.couriersOnline?'🛵 Oferta enviada pra '+d.couriersOnline+' entregador(es) online!':'Oferta criada, mas nenhum entregador online agora.');
   viewPedidos();}catch(e){toastError(e);}}
 async function cancelCourier(id){try{await api('/api/panel/orders/'+id+'/cancel-courier',{method:'POST',body:'{}'});viewPedidos();}catch(e){toastError(e);}}
-async function courierPayout(id){if(!confirm('Confirma que já fez o Pix do entregador?'))return;
-  try{await api('/api/panel/orders/'+id+'/courier-payout',{method:'POST',body:'{}'});
-  toast('Repasse marcado como pago.');viewPedidos();}catch(e){toastError(e);}}
+/* Fim da corrida: pagar o entregador — QR Pix com valor, chave pra
+   copiar, código Pix copia-e-cola, ou pago em dinheiro. */
+function courierPayHtml(o){const d=o.delivery;return `<div class="card" style="margin:10px 0;text-align:center">
+  <h3>💸 Pagar entregador — ${brl(o.courierAmount)}</h3>
+  <p class="muted">${esc(d.courierName||'Entregador')} terminou a corrida. Paga no Pix dele ou em dinheiro:</p>
+  ${d.courierPixQrSvg?`<div>${d.courierPixQrSvg}</div>`:''}
+  ${d.courierPixKey?`<p>Chave Pix: <b>${esc(d.courierPixKey)}</b></p>
+  <div class="row" style="justify-content:center">
+    <button class="btn small ghost" onclick="copyCourierPix('${o.id}','key')">📋 Copiar chave Pix</button>
+    ${d.courierPixPayload?`<button class="btn small ghost" onclick="copyCourierPix('${o.id}','payload')">📋 Copiar código Pix (${brl(o.courierAmount)})</button>`:''}
+  </div>`:'<p class="muted">Entregador sem chave Pix cadastrada — paga em dinheiro.</p>'}
+  <div class="row" style="justify-content:center;margin-top:8px">
+    <button class="btn small" onclick="courierPayout('${o.id}','pix')">✅ Já fiz o Pix</button>
+    <button class="btn small" onclick="courierPayout('${o.id}','dinheiro')">💵 Pago em dinheiro</button>
+  </div></div>`;}
+async function copyCourierPix(id,kind){
+  const o=adminOrders.find(x=>x.id===id);if(!o||!o.delivery)return;
+  const txt=kind==='payload'?o.delivery.courierPixPayload:o.delivery.courierPixKey;
+  try{await navigator.clipboard.writeText(txt);toast('Copiado! Cola no teu banco.');}
+  catch(e){const i=document.createElement('input');i.value=txt;document.body.appendChild(i);
+    i.select();document.execCommand('copy');i.remove();toast('Copiado! Cola no teu banco.');}}
+async function courierPayout(id,method){
+  if(!confirm(method==='dinheiro'?'Confirma que pagou o entregador em dinheiro?':'Confirma que já fez o Pix do entregador?'))return;
+  try{await api('/api/panel/orders/'+id+'/courier-payout',{method:'POST',body:JSON.stringify({method:method||'pix'})});
+  toast('Entregador pago ('+(method==='dinheiro'?'dinheiro':'Pix')+').');viewPedidos();}catch(e){toastError(e);}}
 async function openCashAdmin(){
   try{await api('/api/panel/cash/open',{method:'POST',
     body:JSON.stringify({storeId:'senshi',openingAmount:($('cash_opening')||{}).value||'0'})});

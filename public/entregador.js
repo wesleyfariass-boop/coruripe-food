@@ -99,6 +99,8 @@ function renderMe(){
   $('online').checked=!!me.online;
   $('onlinestatus').textContent=me.online?'🟢 Online — recebendo oferta de corrida.':'🔴 Offline — liga o botão pra receber corrida.';
   const e=me.earnings||{};
+  $('todaygain').innerHTML=`<div class="muted">💰 Ganho de hoje (${e.todayDeliveries||0} corrida${(e.todayDeliveries||0)===1?'':'s'})</div>
+    <div style="font-size:34px;font-weight:800">${brl(e.today)}</div>`;
   $('earnings').innerHTML=`<div class="line"><span>Hoje</span><span>${brl(e.today)}</span></div>
     <div class="line"><span>A receber (Pix da loja)</span><span><b>${brl(e.pending)}</b></span></div>
     <div class="line"><span>Já recebido</span><span>${brl(e.received)}</span></div>
@@ -115,11 +117,13 @@ async function refresh(){
     $('current').innerHTML=cur?`<div class="card"><h3>Corrida atual — pedido #${cur.number}</h3>
       <p class="muted">🏪 ${esc(cur.storeName)}${cur.storeAddress?' • '+esc(cur.storeAddress):''}<br>
       👤 ${esc(cur.customerName)} • ${esc(cur.address)}, ${esc(cur.bairro)}${cur.reference?' • '+esc(cur.reference):''}<br>
-      Você recebe: <b>${brl(cur.courierAmount)}</b> no teu Pix</p>
+      Você recebe: <b>${brl(cur.courierAmount)}</b>${cur.payment==='dinheiro'
+        ?`<br>💵 <b>Cliente paga em dinheiro: receber ${brl(cur.total)}</b>${cur.changeFor?' • troco pra '+brl(cur.changeFor)+' (volta '+brl(cur.changeFor-cur.total)+')':' • sem troco'}`
+        :' no teu Pix'}</p>
       <div class="row">
         <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cur.address+', '+cur.bairro+', Coruripe - AL')}" target="_blank" style="text-decoration:none"><button class="btn small ghost">🧭 Rota</button></a>
         ${cur.customerWhatsapp?`<a href="https://wa.me/${esc(cur.customerWhatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}
-        <button class="btn small" onclick="step('${cur.orderId}','${NEXT_STEP[cur.status]}')">${STEP_LABEL[cur.status]}</button>
+        <button class="btn small" onclick="step('${cur.orderId}','${NEXT_STEP[cur.status]}',${cur.status==='chegou'&&cur.payment==='dinheiro'})">${cur.status==='chegou'&&cur.payment==='dinheiro'?'💵 Pago em dinheiro — finalizar corrida':STEP_LABEL[cur.status]}</button>
       </div></div>`:'';
     const list=offers.offers||[];
     $('offers').innerHTML=!me.online
@@ -151,10 +155,11 @@ async function accept(orderId){
     stopAlert();toast('Corrida sua! 🛵 Retira na loja.');refresh();
   }catch(e){toast(e.message);refresh();}
 }
-async function step(orderId,next){
+async function step(orderId,next,paidCash){
   try{const d=await api('/api/courier/delivery/'+orderId+'/step',{method:'POST',
-      body:JSON.stringify({step:next})});
-    toast(next==='entregue'?'✅ Corrida entregue! '+brl(d.delivery.courierAmount)+' a receber no teu Pix.':'Beleza!');
+      body:JSON.stringify({step:next,paidCash:!!paidCash})});
+    toast(next==='entregue'?(paidCash?'💵 Pago em dinheiro! ':'✅ Corrida entregue! ')
+      +brl(d.delivery.courierAmount)+' somou no teu ganho de hoje.':'Beleza!');
     refresh();
   }catch(e){toast(e.message);}
 }
