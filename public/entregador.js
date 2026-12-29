@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 let token = localStorage.getItem('cf_courier_token') || '';
 let me = null, pollTimer = null, knownOffers = new Set(), firstPoll = true, currentRide = null;
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
-async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
+async function api(p,opts={}){const r=await fetch(p,{cache:'no-store',...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}
 
 /* Alerta sonoro de oferta nova (igual ao painel da loja): sino gerado no
@@ -84,7 +84,7 @@ async function show(){
   $('bellwrap').style.display='block';renderAlertBell();
   await refresh();
   if(pollTimer)clearInterval(pollTimer);
-  pollTimer=setInterval(refresh,10000);
+  pollTimer=setInterval(refresh,5000);
 }
 async function toggleOnline(){
   try{const d=await api('/api/courier/online',{method:'PATCH',
@@ -109,9 +109,14 @@ function renderMe(){
 }
 const STEP_LABEL={aceita:'🛵 Retirar pedido na loja',coletada:'📍 Cheguei no cliente',chegou:'✅ Finalizar corrida'};
 const NEXT_STEP={aceita:'coletada',coletada:'chegou',chegou:'entregue'};
+let refreshing=false;
 async function refresh(){
+  if(refreshing)return; refreshing=true;
   try{
-    const [mine,offers]=await Promise.all([api('/api/courier/me'),api('/api/courier/offers')]);
+    /* Sequencial, nunca em paralelo: /me e /offers juntos disputavam o
+       estado no servidor e um apagava o online/oferta do outro. */
+    const mine=await api('/api/courier/me');
+    const offers=await api('/api/courier/offers');
     me=mine.courier;renderMe();
     const cur=mine.current;currentRide=cur;
     $('current').innerHTML=cur?`<div class="card"><h3>Corrida atual — pedido #${cur.number}</h3>
@@ -162,7 +167,7 @@ async function refresh(){
       :'<div class="empty">Nenhuma corrida entregue ainda.</div>';
   }catch(e){
     if(/login|desativado/.test(e.message)){localStorage.removeItem('cf_courier_token');location.reload();}
-  }
+  }finally{refreshing=false;}
 }
 async function accept(orderId){
   try{await api('/api/courier/offers/'+orderId+'/accept',{method:'POST',body:'{}'});
@@ -185,4 +190,6 @@ async function step(orderId,next,paidMethod){
 }
 document.addEventListener('click',()=>{if(alertOn())ensureAudio();},{once:true});
 document.addEventListener('click',(ev)=>{if(!$('bellwrap').contains(ev.target))closeAlertMenu();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token)refresh();});
+window.addEventListener('focus',()=>{if(token)refresh();});
 if(token)show().catch(()=>{localStorage.removeItem('cf_courier_token');});
