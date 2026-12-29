@@ -378,9 +378,8 @@ const ADMIN_EDIT_BLOCKED = 'loja de outro dono: cardápio, dados, horário e sen
    Wesley (% configurável no ADM, padrão 20%) e o entregador (o resto,
    líquido pra ele). Split do Mercado Pago é 1:1 (loja + marketplace):
    a comissão total do Wesley (itens + entrega) sai no application_fee;
-   a parte do entregador fica na conta da loja e é repassada pra ele
-   via Pix — o app registra quanto ele tem a receber (sem transferência
-   automática, que o MP não faz nesse modelo). */
+   a parte do entregador quem paga é o cliente, no fim da corrida
+   (Pix pelo QR na tela do entregador ou dinheiro). */
 const deliveryCommissionPct = () => {
   const v = Number(state.settings && state.settings.deliveryCommissionPct);
   return Number.isFinite(v) ? Math.max(0, Math.min(90, v)) : 20;
@@ -579,10 +578,9 @@ const publicStore = (s, admin, extra) => { const { passwordHash, mp: mpConn, own
     mpCardEnabled: !!(mpConn && mpConn.accessToken && mp.cardConfigured()),
     mpCardPublicKey: (mpConn && mpConn.accessToken && mp.cardConfigured()) ? mp.publicKey() : '' }; };
 
-/* Pix do entregador no fim da corrida (pedido do Wesley, 2026-12-29):
-   corrida entregue e repasse pendente -> painel da loja/ADM mostra
-   chave, valor e QR Pix (BR Code estático com valor) pra loja pagar,
-   ou marca pago em dinheiro. */
+/* Pix do entregador no fim da corrida (correção do Wesley, 2026-12-29):
+   quem paga o entregador é o CLIENTE, na porta — Pix (QR na tela do
+   entregador pra cliente escanear) ou dinheiro. Loja/ADM não pagam. */
 const pixField=(id,v)=>id+String(v.length).padStart(2,'0')+v;
 const normPixKey=(k)=>{k=String(k||'').trim();if(!k)return '';
   if(k.includes('@'))return k.toLowerCase();
@@ -624,11 +622,8 @@ const panelOrder = (o) => {
     const courier = (state && state.couriers || []).find((c) => c.id === d.courierId);
     const pixKey = d.courierPixKey || (courier && courier.pixKey) || '';
     out.delivery = { ...d, courierPixKey: pixKey };
-    if (d.status === 'entregue' && d.payoutStatus !== 'pago' && pixKey && o.courierAmount > 0) {
-      const payload = pixPayload(pixKey, o.courierAmount, d.courierName);
-      out.delivery.courierPixPayload = payload;
-      out.delivery.courierPixQrSvg = pixQrSvg(payload);
-    }
+    delete out.delivery.courierPixPayload;
+    delete out.delivery.courierPixQrSvg;
   }
   return out; };
 const findStore = (id) => state.stores.find((s) => s.id === id);
@@ -1547,9 +1542,9 @@ app.post('/api/panel/mp/disconnect', needStoreOrAdmin, async (req, res) => {
    online/offline, loja chama pra pedido pago/pronto, oferta vai pros
    online e quem aceitar primeiro fica. Na oferta ele vê loja, bairro/
    endereço resumido e quanto ELE recebe (líquido, já sem a comissão da
-   entrega do Wesley) — não vê itens nem valor do pedido. A taxa já foi
-   paga no app; a parte dele fica na conta da loja (split MP é 1:1) e é
-   repassada via Pix na chave dele — aqui fica o registro do a receber. */
+   entrega do Wesley) — não vê itens nem valor do pedido. No fim da
+   corrida quem paga ele é o cliente: Pix pelo QR na tela dele ou
+   dinheiro; confirmar o pagamento finaliza e soma no ganho do dia. */
 const needCourier = (req, res, next) => {
   const p = auth(req, ['courier']);
   if (!p) return res.status(401).json({ error: 'login do entregador necessário' });
@@ -1584,14 +1579,26 @@ const offerView = (o) => { const store = findStore(o.storeId) || {};
     storeAddress: store.address || '', bairro: o.bairro,
     addressResumo: String(o.address || '').split(',')[0].trim(),
     courierAmount: o.courierAmount || 0, offeredAt: o.delivery.offeredAt }; };
-const deliveryView = (o) => ({ orderId: o.id, number: o.number, storeName: o.storeName,
-  storeAddress: (findStore(o.storeId) || {}).address || '',
-  storeWhatsapp: (findStore(o.storeId) || {}).whatsapp || '',
-  customerName: o.customerName, customerWhatsapp: o.whatsapp,
-  address: o.address, bairro: o.bairro, reference: o.reference || '',
-  courierAmount: o.courierAmount || 0, status: o.delivery.status,
-  payment: o.payment, total: o.total, changeFor: o.changeFor || null,
-  payoutStatus: o.delivery.payoutStatus || 'pendente' });
+const deliveryView = (o) => { const d = o.delivery;
+  const courier = (state.couriers || []).find((c) => c.id === d.courierId);
+  const pixKey = d.courierPixKey || (courier && courier.pixKey) || '';
+  const view = { orderId: o.id, number: o.number, storeName: o.storeName,
+    storeAddress: (findStore(o.storeId) || {}).address || '',
+    storeWhatsapp: (findStore(o.storeId) || {}).whatsapp || '',
+    customerName: o.customerName, customerWhatsapp: o.whatsapp,
+    address: o.address, bairro: o.bairro, reference: o.reference || '',
+    courierAmount: o.courierAmount || 0, status: d.status,
+    payment: o.payment, total: o.total, changeFor: o.changeFor || null,
+    payoutStatus: d.payoutStatus || 'pendente',
+    payoutMethod: d.payoutMethod || null, paidBy: d.paidBy || null,
+    courierPixKey: pixKey };
+  /* Fim da corrida (chegou): QR Pix do entregador com o valor dele,
+     pro cliente escanear na tela do entregador e pagar direto. */
+  if (d.status === 'chegou' && pixKey && o.courierAmount > 0) {
+    view.courierPixPayload = pixPayload(pixKey, o.courierAmount, d.courierName);
+    view.courierPixQrSvg = pixQrSvg(view.courierPixPayload);
+  }
+  return view; };
 
 const courierHits = new Map();
 app.post('/api/courier/signup', async (req, res) => {
@@ -1695,14 +1702,26 @@ app.post('/api/courier/delivery/:orderId/step', needCourier, async (req, res) =>
   const flow = { aceita: 'coletada', coletada: 'chegou', chegou: 'entregue' };
   if (flow[o.delivery.status] !== step)
     return res.status(400).json({ error: 'etapa fora de ordem' });
+  /* Fim da corrida: cliente paga o entregador (Pix ou dinheiro) e só
+     aí finaliza — sem confirmar o pagamento não entrega. */
+  const paidMethod = step === 'entregue'
+    ? ((req.body || {}).paidMethod === 'pix' ? 'pix'
+      : ((req.body || {}).paidMethod === 'dinheiro' || (req.body || {}).paidCash) ? 'dinheiro' : null)
+    : null;
+  if (step === 'entregue' && !paidMethod)
+    return res.status(400).json({ error: 'confirma como o cliente te pagou: Pix ou dinheiro' });
   o.delivery.status = step;
   const nowIso = new Date().toISOString();
   if (step === 'coletada') { o.delivery.collectedAt = nowIso; o.status = 'saiu'; }
   if (step === 'chegou') o.delivery.arrivedAt = nowIso;
   if (step === 'entregue') { o.delivery.deliveredAt = nowIso; o.status = 'entregue';
-    /* Cliente em dinheiro: entregador confirma 'pago em dinheiro' e
-       finaliza; ganho entra no acumulado do dia (courierEarnings). */
-    if (isCashOrder(o) && (req.body || {}).paidCash) {
+    /* Cliente pagou o entregador direto (Pix pelo QR ou dinheiro):
+       baixa o repasse na hora e o ganho soma no acumulado do dia. */
+    o.delivery.payoutStatus = 'pago';
+    o.delivery.payoutMethod = paidMethod;
+    o.delivery.paidBy = 'cliente';
+    o.delivery.paidAt = nowIso;
+    if (paidMethod === 'dinheiro') {
       o.delivery.cashCollected = true; o.delivery.cashCollectedAt = nowIso; } }
   await save();
   res.json({ delivery: deliveryView(o), earnings: courierEarnings(req.courier.id) });
@@ -1742,21 +1761,8 @@ app.post('/api/panel/orders/:id/cancel-courier', needStoreOrAdmin, async (req, r
   await save();
   res.json({ order: panelOrder(o) });
 });
-/* Repasse da parte do entregador: a loja (que ficou com o valor no split)
-   faz o Pix na chave dele e marca aqui; ADM também pode marcar. */
-app.post('/api/panel/orders/:id/courier-payout', needStoreOrAdmin, async (req, res) => {
-  const o = state.orders.find((x) => x.id === req.params.id);
-  if (!o) return res.status(404).json({ error: 'pedido não encontrado' });
-  if (req.auth.role === 'store' && o.storeId !== req.auth.storeId)
-    return res.status(403).json({ error: 'pedido de outra loja' });
-  if (!o.delivery || o.delivery.status !== 'entregue')
-    return res.status(400).json({ error: 'só marca repasse de corrida entregue' });
-  o.delivery.payoutStatus = 'pago';
-  o.delivery.payoutMethod = (req.body || {}).method === 'dinheiro' ? 'dinheiro' : 'pix';
-  o.delivery.paidAt = new Date().toISOString();
-  await save();
-  res.json({ order: panelOrder(o) });
-});
+/* Sem repasse pela loja: quem paga o entregador é o cliente, no fim
+   da corrida (Pix pelo QR na tela dele ou dinheiro). */
 
 // ---------- ADM do dono ----------
 /* ADM é o geral do app: lista/status das lojas, aprovar/ativar, comissão %
