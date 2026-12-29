@@ -124,7 +124,7 @@ async function activateStore(id){
   const semMp=s&&!(s.paymentEnabled??s.mpConnected);
   if(s&&s.mustChangePassword)return toast('O dono ainda não entrou com a senha temporária e trocou a senha.');
   if(s&&!s.whatsapp)return toast('Falta o WhatsApp do dono — ele completa no painel da loja.');
-  if(!confirm('Aprovar essa loja? Confere o cardápio e a comissão de '+(s?s.commissionPct:10)+'%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
+  if(!confirm('Aprovar essa loja? Confere o cardápio e a comissão de '+(s?s.commissionPct:7)+'%.'+(semMp?' ATENÇÃO: ela ainda NÃO conectou o Mercado Pago — aprovar não libera pedido até ela conectar no painel.':' Ativar libera os pedidos.')))return;
   try{await api('/api/admin/stores/'+id,{method:'PATCH',body:JSON.stringify({pendingOwner:false,open:true})});
     toast('Loja ativada!');viewLojas();}catch(e){toastError(e);}}
 async function deleteStore(id,name){if(!confirm('Apagar a loja '+name+' e o cardápio dela?'))return;
