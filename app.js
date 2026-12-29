@@ -372,7 +372,18 @@ async function save() {
    no pior caso responde 503 e o front tenta de novo, em vez de tela
    vazia carregando. */
 let apiQueue = Promise.resolve();
+/* Chave NOVA do lock (2026-12-29, home sem lojas/anúncio): a versão
+   anterior usava pg_advisory_lock de SESSÃO na chave 727001 e esse lock
+   pode ter ficado preso numa conexão do pooler do Supabase — com a
+   mesma chave, toda requisição nova esperava o lock_timeout e a home
+   ficava só com o card estático "Anuncie aqui" (lojas e anúncio do
+   SENSHI vêm da API). Trocar a chave ignora o lock preso sem apagar
+   dado nenhum; o xact lock novo morre no COMMIT/ROLLBACK. */
+const STATE_LOCK_KEY = 727002;
 const ready = (req, res, next) => {
+  /* Rotas estáticas não precisam do estado nem do lock: respondem na
+     hora mesmo se o banco estiver ocupado. */
+  if (req.method === 'GET' && (req.url === '/bairros' || req.url === '/health')) return next();
   let releaseQueue;
   const mine = new Promise((resolve) => { releaseQueue = resolve; });
   const prev = apiQueue;
@@ -397,7 +408,7 @@ const ready = (req, res, next) => {
       await client.query("SET LOCAL lock_timeout = '7000ms'");
       await client.query("SET LOCAL statement_timeout = '8000ms'");
       await client.query("SET LOCAL idle_in_transaction_session_timeout = '20000ms'");
-      await client.query('SELECT pg_advisory_xact_lock($1)', [727001]);
+      await client.query('SELECT pg_advisory_xact_lock($1)', [STATE_LOCK_KEY]);
       await dbContext.run(client, () => reloadState());
     } catch (e) {
       if (client) {
