@@ -291,7 +291,9 @@ async function loadOrders(){
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
-      ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`:''}
+      ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`
+      :o.delivery&&o.delivery.status==='aceita'
+        ?`<span class="btn small green" style="display:inline-block;cursor:default">✅ Entregador aceitou${o.delivery.courierName?' — '+esc(o.delivery.courierName):''}</span>`:''}
     <button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button>
     ${o.whatsapp?`<a href="https://wa.me/55${o.whatsapp}" target="_blank"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}</div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';
