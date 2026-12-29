@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let token = localStorage.getItem('cf_courier_token') || '';
-let me = null, pollTimer = null, knownOffers = new Set(), firstPoll = true;
+let me = null, pollTimer = null, knownOffers = new Set(), firstPoll = true, currentRide = null;
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800);}
 async function api(p,opts={}){const r=await fetch(p,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...(opts.headers||{})}});
   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Deu um erro aqui. Tenta de novo.');return d;}
@@ -102,7 +102,7 @@ function renderMe(){
   $('todaygain').innerHTML=`<div class="muted">💰 Ganho de hoje (${e.todayDeliveries||0} corrida${(e.todayDeliveries||0)===1?'':'s'})</div>
     <div style="font-size:34px;font-weight:800">${brl(e.today)}</div>`;
   $('earnings').innerHTML=`<div class="line"><span>Hoje</span><span>${brl(e.today)}</span></div>
-    <div class="line"><span>A receber (Pix da loja)</span><span><b>${brl(e.pending)}</b></span></div>
+    <div class="line"><span>A receber (corridas antigas)</span><span><b>${brl(e.pending)}</b></span></div>
     <div class="line"><span>Já recebido</span><span>${brl(e.received)}</span></div>
     <div class="line total"><span>Total (${e.deliveries||0} corridas)</span><span>${brl(e.total)}</span></div>
     <p class="muted">Chave Pix cadastrada: ${esc(me.pixKey||'—')}</p>`;
@@ -113,17 +113,31 @@ async function refresh(){
   try{
     const [mine,offers]=await Promise.all([api('/api/courier/me'),api('/api/courier/offers')]);
     me=mine.courier;renderMe();
-    const cur=mine.current;
+    const cur=mine.current;currentRide=cur;
     $('current').innerHTML=cur?`<div class="card"><h3>Corrida atual — pedido #${cur.number}</h3>
       <p class="muted">🏪 ${esc(cur.storeName)}${cur.storeAddress?' • '+esc(cur.storeAddress):''}<br>
       👤 ${esc(cur.customerName)} • ${esc(cur.address)}, ${esc(cur.bairro)}${cur.reference?' • '+esc(cur.reference):''}<br>
-      Você recebe: <b>${brl(cur.courierAmount)}</b>${cur.payment==='dinheiro'
-        ?`<br>💵 <b>Cliente paga em dinheiro: receber ${brl(cur.total)}</b>${cur.changeFor?' • troco pra '+brl(cur.changeFor)+' (volta '+brl(cur.changeFor-cur.total)+')':' • sem troco'}`
-        :' no teu Pix'}</p>
+      Você recebe: <b>${brl(cur.courierAmount)}</b> — quem te paga é o cliente, no fim da corrida (Pix ou dinheiro)${cur.payment==='dinheiro'
+        ?`<br>💵 <b>Pedido em dinheiro: receber ${brl(cur.total)} do cliente</b>${cur.changeFor?' • troco pra '+brl(cur.changeFor)+' (volta '+brl(cur.changeFor-cur.total)+')':' • sem troco'}`
+        :''}</p>
+      ${cur.status==='chegou'?`<div style="text-align:center;border-top:1px solid var(--line);padding-top:12px">
+        <h3>💸 Cliente te paga ${brl(cur.courierAmount)}</h3>
+        ${cur.courierPixQrSvg?`<p class="muted">Mostra o QR pro cliente escanear e fazer o Pix pra você:</p>
+        <div>${cur.courierPixQrSvg}</div>
+        <p>Chave Pix: <b>${esc(cur.courierPixKey)}</b></p>
+        <div class="row" style="justify-content:center">
+          <button class="btn small ghost" onclick="copyPix('${cur.orderId}','key')">📋 Copiar chave Pix</button>
+          <button class="btn small ghost" onclick="copyPix('${cur.orderId}','payload')">📋 Copiar código Pix</button>
+        </div>`:'<p class="muted">Sem chave Pix cadastrada — recebe em dinheiro.</p>'}
+        <p class="muted">Caiu o Pix ou pegou o dinheiro? Aperta pra finalizar:</p>
+        <div class="row" style="justify-content:center">
+          <button class="btn small" onclick="step('${cur.orderId}','entregue','pix')">✅ Pago no Pix — finalizar</button>
+          <button class="btn small" onclick="step('${cur.orderId}','entregue','dinheiro')">💵 Pago em dinheiro — finalizar</button>
+        </div></div>`:''}
       <div class="row">
         <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cur.address+', '+cur.bairro+', Coruripe - AL')}" target="_blank" style="text-decoration:none"><button class="btn small ghost">🧭 Rota</button></a>
         ${cur.customerWhatsapp?`<a href="https://wa.me/${esc(cur.customerWhatsapp)}" target="_blank" style="text-decoration:none"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}
-        <button class="btn small" onclick="step('${cur.orderId}','${NEXT_STEP[cur.status]}',${cur.status==='chegou'&&cur.payment==='dinheiro'})">${cur.status==='chegou'&&cur.payment==='dinheiro'?'💵 Pago em dinheiro — finalizar corrida':STEP_LABEL[cur.status]}</button>
+        ${cur.status!=='chegou'?`<button class="btn small" onclick="step('${cur.orderId}','${NEXT_STEP[cur.status]}')">${STEP_LABEL[cur.status]}</button>`:''}
       </div></div>`:'';
     const list=offers.offers||[];
     $('offers').innerHTML=!me.online
@@ -144,7 +158,7 @@ async function refresh(){
     firstPoll=false;
     $('history').innerHTML=mine.history.length?mine.history.map(h=>`<div class="card">
       <p class="muted" style="margin:0">Pedido #${h.number} • ${esc(h.storeName)} • ${esc(h.bairro)}<br>
-      <b>${brl(h.courierAmount)}</b> • ${h.payoutStatus==='pago'?'✅ Pix recebido':'⏳ a receber'}</p></div>`).join('')
+      <b>${brl(h.courierAmount)}</b> • ${h.payoutStatus==='pago'?'✅ cliente pagou '+(h.payoutMethod==='dinheiro'?'em dinheiro':'no Pix'):'⏳ a receber'}</p></div>`).join('')
       :'<div class="empty">Nenhuma corrida entregue ainda.</div>';
   }catch(e){
     if(/login|desativado/.test(e.message)){localStorage.removeItem('cf_courier_token');location.reload();}
@@ -155,11 +169,17 @@ async function accept(orderId){
     stopAlert();toast('Corrida sua! 🛵 Retira na loja.');refresh();
   }catch(e){toast(e.message);refresh();}
 }
-async function step(orderId,next,paidCash){
+async function copyPix(orderId,kind){
+  if(!currentRide||currentRide.orderId!==orderId)return;
+  const txt=kind==='payload'?currentRide.courierPixPayload:currentRide.courierPixKey;
+  try{await navigator.clipboard.writeText(txt);toast('Copiado! Cola no banco do cliente.');}
+  catch(e){const i=document.createElement('input');i.value=txt;document.body.appendChild(i);
+    i.select();document.execCommand('copy');i.remove();toast('Copiado! Cola no banco do cliente.');}}
+async function step(orderId,next,paidMethod){
   try{const d=await api('/api/courier/delivery/'+orderId+'/step',{method:'POST',
-      body:JSON.stringify({step:next,paidCash:!!paidCash})});
-    toast(next==='entregue'?(paidCash?'💵 Pago em dinheiro! ':'✅ Corrida entregue! ')
-      +brl(d.delivery.courierAmount)+' somou no teu ganho de hoje.':'Beleza!');
+      body:JSON.stringify({step:next,paidMethod:paidMethod||null})});
+    toast(next==='entregue'?((paidMethod==='dinheiro'?'💵 Pago em dinheiro! ':'✅ Pago no Pix! ')
+      +brl(d.delivery.courierAmount)+' somou no teu ganho de hoje.'):'Beleza!');
     refresh();
   }catch(e){toast(e.message);}
 }

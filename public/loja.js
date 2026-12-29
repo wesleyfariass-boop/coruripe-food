@@ -287,7 +287,6 @@ async function loadOrders(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<br>✅ Neste pagamento também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<br>⏳ Se este pagamento aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}</p>
     ${deliveryHtml(o)}
-    ${o.delivery&&o.delivery.status==='entregue'&&o.delivery.payoutStatus!=='pago'?courierPayHtml(o):''}
     <div class="row">${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
     ${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
@@ -308,39 +307,16 @@ function deliveryHtml(o){
   return `<p class="muted">${DELIVERY_LABEL[d.status]||d.status}`
     +(d.courierName?` • <b>${esc(d.courierName)}</b>`:'')
     +(d.courierWhatsapp?` • <a href="https://wa.me/${esc(d.courierWhatsapp)}" target="_blank">WhatsApp dele</a>`:'')
-    +`<br>Entregador recebe ${brl(o.courierAmount)} no Pix dele (${o.payment==='dinheiro'?'a taxa veio no dinheiro do cliente; separa esse valor pra repassar':'taxa já paga no app; esse valor ficou na tua conta pra repassar'})`
-    +(d.status==='entregue'?(d.payoutStatus==='pago'?' • ✅ repasse feito'+(d.payoutMethod==='dinheiro'?' em dinheiro':' no Pix'):' • ⏳ repasse pendente'):'')
+    +`<br>Entregador recebe ${brl(o.courierAmount)} — quem paga ele é o cliente, no fim da corrida (Pix pelo QR na tela dele ou dinheiro)`
+    +(d.status==='entregue'?(d.payoutStatus==='pago'?' • ✅ cliente pagou o entregador '+(d.payoutMethod==='dinheiro'?'em dinheiro':'no Pix'):' • ⏳ pagamento do entregador pendente'):'')
     +'</p>';
 }
 async function callCourier(id){try{const d=await api('/api/panel/orders/'+id+'/call-courier',{method:'POST',body:'{}'});
   toast(d.couriersOnline?'🛵 Oferta enviada pra '+d.couriersOnline+' entregador(es) online!':'Oferta criada, mas nenhum entregador online agora.');
   loadOrders();}catch(e){toast(e.message);}}
 async function cancelCourier(id){try{await api('/api/panel/orders/'+id+'/cancel-courier',{method:'POST',body:'{}'});loadOrders();}catch(e){toast(e.message);}}
-/* Fim da corrida: pagar o entregador — QR Pix com valor, chave pra
-   copiar, código Pix copia-e-cola, ou pago em dinheiro. */
-function courierPayHtml(o){const d=o.delivery;return `<div class="card" style="margin:10px 0;text-align:center">
-  <h3>💸 Pagar entregador — ${brl(o.courierAmount)}</h3>
-  <p class="muted">${esc(d.courierName||'Entregador')} terminou a corrida. Paga no Pix dele ou em dinheiro:</p>
-  ${d.courierPixQrSvg?`<div>${d.courierPixQrSvg}</div>`:''}
-  ${d.courierPixKey?`<p>Chave Pix: <b>${esc(d.courierPixKey)}</b></p>
-  <div class="row" style="justify-content:center">
-    <button class="btn small ghost" onclick="copyCourierPix('${o.id}','key')">📋 Copiar chave Pix</button>
-    ${d.courierPixPayload?`<button class="btn small ghost" onclick="copyCourierPix('${o.id}','payload')">📋 Copiar código Pix (${brl(o.courierAmount)})</button>`:''}
-  </div>`:'<p class="muted">Entregador sem chave Pix cadastrada — paga em dinheiro.</p>'}
-  <div class="row" style="justify-content:center;margin-top:8px">
-    <button class="btn small" onclick="courierPayout('${o.id}','pix')">✅ Já fiz o Pix</button>
-    <button class="btn small" onclick="courierPayout('${o.id}','dinheiro')">💵 Pago em dinheiro</button>
-  </div></div>`;}
-async function copyCourierPix(id,kind){
-  const o=lastOrders.find(x=>x.id===id);if(!o||!o.delivery)return;
-  const txt=kind==='payload'?o.delivery.courierPixPayload:o.delivery.courierPixKey;
-  try{await navigator.clipboard.writeText(txt);toast('Copiado! Cola no teu banco.');}
-  catch(e){const i=document.createElement('input');i.value=txt;document.body.appendChild(i);
-    i.select();document.execCommand('copy');i.remove();toast('Copiado! Cola no teu banco.');}}
-async function courierPayout(id,method){
-  if(!confirm(method==='dinheiro'?'Confirma que pagou o entregador em dinheiro?':'Confirma que já fez o Pix do entregador?'))return;
-  try{await api('/api/panel/orders/'+id+'/courier-payout',{method:'POST',body:JSON.stringify({method:method||'pix'})});
-  toast('Entregador pago ('+(method==='dinheiro'?'dinheiro':'Pix')+').');loadOrders();}catch(e){toast(e.message);}}
+/* Quem paga o entregador é o cliente, no fim da corrida (Pix pelo
+   QR na tela dele ou dinheiro) — loja/ADM não têm bloco de pagar. */
 async function loadRatings(){
   const box=$('ratingsbox');if(!box)return;
   try{const d=await api('/api/panel/ratings');
