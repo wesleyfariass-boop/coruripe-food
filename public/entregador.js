@@ -26,18 +26,25 @@ function bell(){const ctx=ensureAudio();if(!ctx)return;
     gain.gain.exponentialRampToValueAtTime(.0001,t+.5);
     osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+.55);});
   if(navigator.vibrate)navigator.vibrate([250,120,250,120,400]);}
-function renderAlertBox(){
-  $('alertbox').innerHTML=alertOn()
-    ?`<div class="card alert-on"><h3>🔔 Alerta sonoro ativado</h3>
-      <p class="muted">Corrida nova toca o sino aqui até você aceitar. Deixa esta tela aberta e o volume ligado.</p>
-      <div class="row"><button class="btn small ghost" onclick="enableAlert()">Testar som</button>
-      <button class="btn small ghost" onclick="disableAlert()">Desativar</button></div></div>`
-    :`<div class="card alert-off"><h3>🔕 Alerta sonoro desligado!</h3>
-      <p class="muted">Sem ativar, corrida nova <b>não toca</b> — outro entregador pega antes. Ativa uma vez neste aparelho:</p>
-      <button class="btn" onclick="enableAlert()">🔔 Ativar alerta sonoro</button></div>`;
+/* Sininho pequeno no topo: tocar abre menu com ativar/testar/desativar.
+   Desligado = 🔕 com pontinho vermelho; ligado = 🔔 com borda verde. */
+function renderAlertBell(){
+  const on=alertOn(),btn=$('bellbtn');
+  btn.textContent=on?'🔔':'🔕';
+  btn.className='bellbtn '+(on?'on':'off');
+  btn.setAttribute('aria-label',on?'Alerta sonoro ativado':'Alerta sonoro desligado — tocar pra ativar');
+  btn.title=on?'Alerta sonoro ativado':'Alerta sonoro desligado';
+  $('bellmenu').innerHTML=on
+    ?`<p>🔔 Alerta ativado. Corrida nova toca até você aceitar — deixa a tela aberta e o volume ligado.</p>
+      <button onclick="enableAlert()">🔔 Testar som</button>
+      <button onclick="disableAlert()">🔕 Desativar</button>`
+    :`<p>🔕 Alerta desligado: corrida nova <b>não toca</b> e outro entregador pega antes.</p>
+      <button onclick="enableAlert()">🔔 Ativar alerta sonoro</button>`;
 }
-function enableAlert(){localStorage.setItem('cf_courier_alert','1');ensureAudio();bell();renderAlertBox();toast('🔔 Alerta sonoro ativado!');}
-function disableAlert(){localStorage.setItem('cf_courier_alert','0');stopAlert();renderAlertBox();}
+function toggleAlertMenu(ev){ev.stopPropagation();renderAlertBell();$('bellmenu').classList.toggle('open');}
+function closeAlertMenu(){$('bellmenu').classList.remove('open');}
+function enableAlert(){localStorage.setItem('cf_courier_alert','1');ensureAudio();bell();renderAlertBell();closeAlertMenu();toast('🔔 Alerta sonoro ativado!');}
+function disableAlert(){localStorage.setItem('cf_courier_alert','0');stopAlert();renderAlertBell();closeAlertMenu();toast('🔕 Alerta sonoro desligado.');}
 function startAlert(){if(!alertOn()||alertTimer)return;bell();alertTimer=setInterval(bell,2600);}
 function stopAlert(){if(alertTimer){clearInterval(alertTimer);alertTimer=null;}}
 
@@ -74,7 +81,7 @@ async function login(){
 function logout(){token='';localStorage.removeItem('cf_courier_token');location.reload();}
 async function show(){
   $('login').style.display='none';$('signup').style.display='none';$('app').style.display='block';
-  renderAlertBox();
+  $('bellwrap').style.display='block';renderAlertBell();
   await refresh();
   if(pollTimer)clearInterval(pollTimer);
   pollTimer=setInterval(refresh,10000);
@@ -152,4 +159,5 @@ async function step(orderId,next){
   }catch(e){toast(e.message);}
 }
 document.addEventListener('click',()=>{if(alertOn())ensureAudio();},{once:true});
+document.addEventListener('click',(ev)=>{if(!$('bellwrap').contains(ev.target))closeAlertMenu();});
 if(token)show().catch(()=>{localStorage.removeItem('cf_courier_token');});

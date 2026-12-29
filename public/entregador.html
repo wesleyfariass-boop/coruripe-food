@@ -1,9 +1,24 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Entrega Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="icon" href="/favicon.ico?v=4" sizes="16x16 32x32 48x48"><link rel="icon" type="image/png" sizes="192x192" href="/images/icone-coruripe-192.png?v=4"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png?v=4"></head>
+<title>Entrega Coruripe Food</title><link rel="stylesheet" href="/styles.css"><link rel="icon" href="/favicon.ico?v=4" sizes="16x16 32x32 48x48"><link rel="icon" type="image/png" sizes="192x192" href="/images/icone-coruripe-192.png?v=4"><link rel="apple-touch-icon" href="/images/icone-coruripe-180.png?v=4">
+<style>
+.toprow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.bellwrap{position:relative;display:none}
+.bellbtn{position:relative;width:44px;height:44px;border-radius:50%;background:var(--card);border:1px solid var(--line);font-size:20px;line-height:1;cursor:pointer}
+.bellbtn.on{border-color:var(--green)}
+.bellbtn.off{border-color:var(--red)}
+.bellbtn.off::after{content:'';position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:var(--red)}
+.bellmenu{position:absolute;right:0;top:52px;z-index:40;min-width:200px;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:8px;box-shadow:0 12px 32px rgba(0,0,0,.55);display:none}
+.bellmenu.open{display:block}
+.bellmenu p{color:var(--muted);font-size:13px;padding:6px 8px}
+.bellmenu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);font-size:16px;font-weight:700;padding:12px 8px;border-radius:10px;cursor:pointer;font-family:inherit}
+.bellmenu button:active{background:var(--card)}
+</style></head>
 <body>
-<header><a class="back" href="/" aria-label="Voltar para o início">← Voltar</a>
+<header><div class="toprow"><a class="back" href="/" aria-label="Voltar para o início">← Voltar</a>
+<div class="bellwrap" id="bellwrap"><button class="bellbtn" id="bellbtn" onclick="toggleAlertMenu(event)" aria-label="Alerta sonoro">🔕</button>
+<div class="bellmenu" id="bellmenu"></div></div></div>
 <div class="logo" style="font-size:24px">Entrega Coruripe <span>Food</span> 🛵</div>
 <div class="sub">Corridas das lojas da cidade</div></header>
 
@@ -27,7 +42,6 @@
   <p class="muted" id="onlinestatus"></p>
   <label class="switch"><input type="checkbox" id="online" onchange="toggleOnline()"> Estou online pra receber corrida</label>
   <p class="muted">A taxa de entrega já foi paga pelo cliente no app. Na oferta você vê quanto <b>você</b> recebe (líquido) — a loja repassa esse valor no teu Pix.</p></div>
-  <div id="alertbox"></div>
   <div id="current"></div>
   <h2>Ofertas de corrida</h2><div id="offers"></div>
   <div class="card"><h3>💰 Meus ganhos</h3><div id="earnings"></div></div>
