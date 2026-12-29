@@ -34,6 +34,7 @@ const fs = require('fs');
 const path = require('path');
 const mp = require('./mp');
 const QRCode = require('qrcode');
+const { AsyncLocalStorage } = require('async_hooks');
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -267,10 +268,25 @@ function migrateShowcaseStores(s) {
 let pool = null;
 if (process.env.DATABASE_URL) {
   const { Pool } = require('pg');
+  /* max baixo: cada instância serverless serializa /api (fila abaixo) e
+     usa UMA conexão por requisição; pool grande por instância só ajuda a
+     estourar o limite de conexões do Supabase/pooler. Timeouts em tudo:
+     sem eles, uma espera de lock/conexão segura a fila pra sempre e a
+     tela do ADM fica vazia carregando (2026-12-29). */
   pool = new Pool({ connectionString: process.env.DATABASE_URL,
+    max: 3, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000,
+    statement_timeout: 8000, lock_timeout: 7000,
+    idle_in_transaction_session_timeout: 20000,
     ssl: /supabase|neon|railway|render/i.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined });
 }
 let state = null;
+/* Conexão da transação da requisição atual (ver middleware `ready`):
+   reload/save rodam NELA, nunca numa segunda conexão do pool. */
+const dbContext = new AsyncLocalStorage();
+function dbQuery(text, params) {
+  const client = dbContext.getStore();
+  return client ? client.query(text, params) : pool.query(text, params);
+}
 function normalizeState() {
   let dirty = false;
   if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
@@ -298,8 +314,8 @@ function normalizeState() {
 async function initDb() {
   if (state) return state;
   if (pool) {
-    await pool.query('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
-    const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
+    await dbQuery('CREATE TABLE IF NOT EXISTS cf_state (id INT PRIMARY KEY, data JSONB NOT NULL)');
+    const { rows } = await dbQuery('SELECT data FROM cf_state WHERE id = 1');
     if (rows.length) { state = rows[0].data;
       if (normalizeState()) await save(); }
     else { state = seedState(); await save(); }
@@ -314,7 +330,7 @@ async function initDb() {
 async function reloadState() {
   if (!pool) return initDb();
   if (!state) return initDb();
-  const { rows } = await pool.query('SELECT data FROM cf_state WHERE id = 1');
+  const { rows } = await dbQuery('SELECT data FROM cf_state WHERE id = 1');
   if (rows.length) {
     state = rows[0].data;
     if (normalizeState()) await save();
@@ -323,7 +339,7 @@ async function reloadState() {
 }
 async function save() {
   if (!pool) return;
-  await pool.query('INSERT INTO cf_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
+  await dbQuery('INSERT INTO cf_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1',
     [JSON.stringify(state)]);
 }
 /* O estado é um JSON inteiro: duas requisições ao mesmo tempo (poll do
@@ -333,7 +349,28 @@ async function save() {
    por cima com online=false, ou a oferta do pedido pronto sumia do
    banco e nunca aparecia pra ele (2026-12-29). Por isso /api roda UMA
    requisição por vez: fila na instância + advisory lock no Postgres
-   entre instâncias da Vercel, do reload até a resposta terminar. */
+   entre instâncias da Vercel, do reload até a resposta terminar.
+
+   A primeira versão do lock travou o ADM (tela Pedidos vazia,
+   2026-12-29): pg_advisory_lock é lock de SESSÃO, mas o Supabase via
+   pooler (Supavisor/PgBouncer em modo transaction) troca a conexão de
+   servidor entre queries — o unlock podia cair noutra sessão e o lock
+   ficava preso numa conexão do pool, bloqueando todo mundo sem
+   timeout. E quem esperava o lock segurava uma conexão do pool
+   enquanto quem tinha o lock precisava de OUTRA conexão pra
+   reload/save: com várias instâncias esperando, o pool esgotava e
+   nem o dono do lock andava (deadlock).
+
+   Correção: a requisição inteira roda numa TRANSAÇÃO numa conexão só —
+   BEGIN + pg_advisory_xact_lock (lock morre no COMMIT/ROLLBACK, sem
+   unlock manual, e a transação fixa a conexão no pooler), reload e
+   save nessa mesma conexão (dbContext/dbQuery), COMMIT antes de
+   enviar a resposta. Quem espera o lock segura a própria conexão, mas
+   quem tem o lock não precisa de nenhuma outra: anda e libera.
+   lock_timeout/statement_timeout/idle_in_transaction (no Pool e
+   SET LOCAL) + watchdog abaixo garantem que nada espera pra sempre:
+   no pior caso responde 503 e o front tenta de novo, em vez de tela
+   vazia carregando. */
 let apiQueue = Promise.resolve();
 const ready = (req, res, next) => {
   let releaseQueue;
@@ -341,30 +378,82 @@ const ready = (req, res, next) => {
   const prev = apiQueue;
   apiQueue = prev.then(() => mine);
   prev.then(async () => {
+    let released = false;
+    const releaseOnce = () => { if (!released) { released = true; releaseQueue(); } };
+    if (res.destroyed || res.writableEnded) return releaseOnce(); // cliente já foi embora na fila
+    if (!pool) { // memória (teste/local): só a fila da instância
+      try { await reloadState(); } catch (e) {
+        releaseOnce();
+        return res.status(500).json({ error: 'banco indisponível' });
+      }
+      res.on('finish', releaseOnce);
+      res.on('close', releaseOnce);
+      return next();
+    }
     let client = null;
     try {
-      if (pool) {
-        client = await pool.connect();
-        await client.query('SELECT pg_advisory_lock($1)', [727001]);
-      }
-      await reloadState();
+      client = await pool.connect();
+      await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '7000ms'");
+      await client.query("SET LOCAL statement_timeout = '8000ms'");
+      await client.query("SET LOCAL idle_in_transaction_session_timeout = '20000ms'");
+      await client.query('SELECT pg_advisory_xact_lock($1)', [727001]);
+      await dbContext.run(client, () => reloadState());
     } catch (e) {
-      if (client) client.release(true);
-      releaseQueue();
-      return res.status(500).json({ error: 'banco indisponível' });
-    }
-    let done = false;
-    const finish = async () => {
-      if (done) return; done = true;
       if (client) {
-        try { await client.query('SELECT pg_advisory_unlock($1)', [727001]); client.release(); }
-        catch (e) { client.release(true); } // derruba a conexão: o lock cai junto
+        try { await client.query('ROLLBACK'); client.release(); }
+        catch (_) { client.release(true); } // derruba a conexão: lock/transação caem juntos
       }
-      releaseQueue();
+      releaseOnce();
+      if (res.destroyed || res.writableEnded) return;
+      // 55P03 = lock_timeout: fila cheia, não é banco fora do ar
+      return res.status(e && e.code === '55P03' ? 503 : 500)
+        .json({ error: e && e.code === '55P03' ? 'servidor ocupado, tenta de novo' : 'banco indisponível' });
+    }
+    /* COMMIT antes de mandar a resposta: se o commit falhar, o cliente
+       recebe 503 em vez de um "ok" que não gravou. res.end é o funil de
+       res.json/res.redirect/res.send do Express. */
+    const origEnd = res.end.bind(res);
+    let ending = false;
+    const watchdog = setTimeout(() => {
+      if (ending) return; ending = true;
+      client.release(true); // handler travado (ex.: fetch externo sem fim): solta lock e fila
+      releaseOnce();
+      if (!res.headersSent && !res.destroyed) {
+        res.statusCode = 503;
+        res.removeHeader('Content-Length'); res.removeHeader('ETag');
+        res.setHeader('Content-Type', 'application/json');
+        origEnd('{"error":"servidor ocupado, tenta de novo"}');
+      }
+    }, 30000);
+    if (watchdog.unref) watchdog.unref();
+    res.end = (...args) => {
+      if (ending) return origEnd(...args);
+      ending = true;
+      clearTimeout(watchdog);
+      client.query('COMMIT').then(
+        () => { client.release(); releaseOnce(); origEnd(...args); },
+        async () => {
+          try { await client.query('ROLLBACK'); client.release(); }
+          catch (_) { client.release(true); }
+          releaseOnce();
+          if (res.headersSent || res.destroyed) return origEnd(...args);
+          const cb = typeof args[args.length - 1] === 'function' ? args[args.length - 1] : undefined;
+          res.statusCode = 503;
+          res.removeHeader('Content-Length'); res.removeHeader('ETag');
+          res.setHeader('Content-Type', 'application/json');
+          origEnd('{"error":"banco indisponível, tenta de novo"}', cb);
+        });
+      return res;
     };
-    res.on('finish', finish);
-    res.on('close', finish);
-    next();
+    res.on('close', async () => {
+      if (ending) return; ending = true;
+      clearTimeout(watchdog);
+      try { await client.query('ROLLBACK'); client.release(); }
+      catch (_) { client.release(true); }
+      releaseOnce();
+    });
+    return dbContext.run(client, () => next());
   });
 };
 app.use('/api', ready);
@@ -929,7 +1018,7 @@ async function geocode(q){
   let out=null;
   try{
     const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q),
-      {headers:{'User-Agent':'coruripe-food/1.0'},signal:AbortSignal.timeout(6000)});
+      {headers:{'User-Agent':'coruripe-food/1.0'},signal:AbortSignal.timeout(2500)});
     const d=await r.json();
     if(d&&d[0])out={lat:parseFloat(d[0].lat),lon:parseFloat(d[0].lon)};
   }catch(e){}
@@ -955,7 +1044,7 @@ async function deliveryQuote(store,address,bairro){
       ||await geocode(`${bairro}, Coruripe, Alagoas, Brasil`);
     if(!from||!to)return fallback;
     const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`,
-      {signal:AbortSignal.timeout(6000)});
+      {signal:AbortSignal.timeout(2500)});
     const d=await r.json();
     const meters=d&&d.routes&&d.routes[0]&&d.routes[0].distance;
     if(!meters)return fallback;

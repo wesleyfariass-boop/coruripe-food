@@ -54,7 +54,7 @@ async function oauthToken(params) {
   const body = new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, ...params });
   const r = await fetch(c.apiBase + '/oauth/token', { method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-    body: body.toString() });
+    body: body.toString(), signal: AbortSignal.timeout(8000) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.access_token) throw new Error('Mercado Pago recusou a autorização (' + r.status + ')');
   return d; // { access_token, refresh_token, public_key, user_id, expires_in, scope }
@@ -84,7 +84,7 @@ async function createPixPayment({ sellerToken, amount, applicationFee, descripti
   const r = await fetch(c.apiBase + '/v1/payments', { method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json',
       Authorization: 'Bearer ' + sellerToken, 'X-Idempotency-Key': externalReference },
-    body: JSON.stringify(body) });
+    body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.id) throw new Error('Mercado Pago não gerou o Pix (' + r.status + ')');
   const td = (d.point_of_interaction && d.point_of_interaction.transaction_data) || {};
@@ -117,7 +117,7 @@ async function createCardPayment({ sellerToken, amount, applicationFee, descript
   const r = await fetch(c.apiBase + '/v1/payments', { method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json',
       Authorization: 'Bearer ' + sellerToken, 'X-Idempotency-Key': externalReference },
-    body: JSON.stringify(body) });
+    body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.id) throw new Error('Mercado Pago não processou o cartão (' + r.status + ')');
   return { paymentId: String(d.id), status: d.status || 'pending',
@@ -127,7 +127,7 @@ async function createCardPayment({ sellerToken, amount, applicationFee, descript
 async function getPayment({ sellerToken, paymentId }) {
   const c = cfg();
   const r = await fetch(c.apiBase + '/v1/payments/' + encodeURIComponent(paymentId),
-    { headers: { accept: 'application/json', Authorization: 'Bearer ' + sellerToken } });
+    { headers: { accept: 'application/json', Authorization: 'Bearer ' + sellerToken }, signal: AbortSignal.timeout(8000) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error('Mercado Pago não respondeu o pagamento (' + r.status + ')');
   return d;
