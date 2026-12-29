@@ -43,7 +43,18 @@ const ratingTexto = (s) => s.ratingCount > 0
   ? `★ ${String(s.rating).replace('.', ',')} (${s.ratingCount})` : 'Novo no app';
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2600); }
-async function api(path, opts) { const r = await fetch(path, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'erro'); return d; }
+async function api(path, opts = {}) {
+  /* Timeout: sem ele, uma API travada deixava a home vazia pra sempre
+     (só o card estático "Anuncie aqui", 2026-12-29). */
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const r = await fetch(path, { ...opts, signal: ctrl ? ctrl.signal : opts.signal });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'erro');
+    return d;
+  } finally { if (timer) clearTimeout(timer); }
+}
 
 const CAT_EMOJI = { Todos: '🍽️', Japonesa: '🍣', Sushi: '🍣', Pizza: '🍕', Lanches: '🍔', 'Açaí': '🍧', Padaria: '🍞', Doces: '🍮', Bebidas: '🥤', Comida: '🍛', Brasileira: '🍛', Marmita: '🍱', Massas: '🍝', Italiana: '🍝' };
 const CAT_FOTO = { Japonesa: '/images/senshi/combo02.jpg', Sushi: '/images/senshi/combo02.jpg' };
@@ -86,9 +97,17 @@ function renderPrecosAnuncio(p) {
   if ($('anuncieHora')) { $('anuncieHora').textContent = `1 hora · ${precoCurto(hour)}`; $('anuncieHora').href = zap('1 hora', hour); }
   if ($('anuncieDia')) { $('anuncieDia').textContent = `1 dia · ${precoCurto(day)}`; $('anuncieDia').href = zap('1 dia', day); }
 }
-async function load() {
-  [stores, bairros, anuncios] = await Promise.all([api('/api/stores'), api('/api/bairros'),
-    api('/api/ads').catch(() => [])]);
+async function load(tentativa = 0) {
+  try {
+    [stores, bairros, anuncios] = await Promise.all([api('/api/stores'), api('/api/bairros'),
+      api('/api/ads').catch(() => [])]);
+  } catch (e) {
+    /* Servidor ocupado/travado: tenta de novo sozinho 2x; se não der,
+       mostra botão em vez de home vazia sem explicação. */
+    if (tentativa < 2) { await new Promise((r) => setTimeout(r, 1500)); return load(tentativa + 1); }
+    $('stores').innerHTML = `<div class="empty">Não consegui carregar as lojas agora.<br><br><button class="add" onclick="load()">Tentar de novo</button></div>`;
+    return;
+  }
   renderAnuncios();
   api('/api/ads/prices').then(renderPrecosAnuncio).catch(() => {});
   const cats = ['Todos', ...new Set(stores.map((s) => s.category))];
