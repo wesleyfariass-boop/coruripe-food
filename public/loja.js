@@ -211,7 +211,9 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (Pix, cartão ou dinheiro — a comissão do dinheiro acumula e desconta no próximo Pix/cartão). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
   loadOrders();loadMp();loadItems();loadRatings();loadCash();loadSupport();
-  setInterval(()=>{loadOrders();loadCash();},10000);
+  if(!window.__cfLojaPoll){window.__cfLojaPoll=setInterval(()=>{loadOrders();loadCash();},5000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){loadOrders();loadCash();}});
+  window.addEventListener('focus',()=>{loadOrders();});}
   const mpq=new URLSearchParams(location.search).get('mp');
   if(mpq==='ok')toast('Mercado Pago conectado! ✅');
   if(mpq==='erro')toast('Não conectou. Tenta de novo.');}
@@ -270,7 +272,7 @@ async function loadOrders(){
   try{let orders=await api('/api/panel/orders');
   lastOrders=orders;checkNewOrders(orders);
   if(pedidosData)orders=orders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData);
-  $('orders').innerHTML=orders.length?orders.map(o=>`<div class="card">
+  const _y=window.scrollY;$('orders').innerHTML=orders.length?orders.map(o=>`<div class="card">
     <h3>Pedido #${o.number} <span class="status ${o.status}">${LABEL[o.status]}</span></h3>
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}${l.note?`<br><span class="muted">Obs: ${esc(l.note)}</span>`:''}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
@@ -292,17 +294,24 @@ async function loadOrders(){
     ${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`
-      :o.delivery&&o.delivery.status==='aceita'
-        ?`<span class="btn small green" style="display:inline-block;cursor:default">✅ Entregador aceitou${o.delivery.courierName?' — '+esc(o.delivery.courierName):''}</span>`:''}
+      :deliveryBadge(o)}
     <button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button>
     ${o.whatsapp?`<a href="https://wa.me/55${o.whatsapp}" target="_blank"><button class="btn small ghost">WhatsApp do cliente</button></a>`:''}</div>
-  </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';
+  </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>';window.scrollTo(0,_y);
   }catch(e){if(/login/.test(e.message)){localStorage.removeItem('cf_store_token');location.reload();}}
 }
 
 const DELIVERY_LABEL={ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',
-  aceita:'🛵 Entregador aceitou, vem retirar',coletada:'🛵 Saiu com o entregador',
-  chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregue pelo entregador',cancelada:'Oferta cancelada'};
+  aceita:'🛵 Entregador aceitou a corrida, vem retirar',coletada:'🛵 Saiu com o entregador',
+  chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregador entregou',cancelada:'Oferta cancelada'};
+function deliveryBadge(o){
+  const d=o.delivery;if(!d||!['aceita','coletada','chegou','entregue'].includes(d.status))return '';
+  const nome=d.courierName?' — '+esc(d.courierName):'';
+  const etapa=d.status==='entregue'?' • ✅ Entregador entregou'+nome
+    :d.status==='chegou'?' • 📍 Chegou no cliente'
+    :d.status==='coletada'?' • 🛵 Saiu pra entrega':' • vem retirar';
+  return `<span class="btn small green" style="display:inline-block;cursor:default">✅ Entregador aceitou a corrida${nome}${etapa}</span>`;
+}
 function deliveryHtml(o){
   if(!o.delivery||o.delivery.status==='cancelada')return '';
   const d=o.delivery;

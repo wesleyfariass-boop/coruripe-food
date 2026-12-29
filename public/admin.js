@@ -226,11 +226,20 @@ async function refuseNewOrder(){if(!alertOrder)return;
 function silenceNewOrder(){adminOrders.filter(alertable).forEach(o=>silenceId(o.id));
   stopAlertSound();$('neworder').classList.remove('open');
   document.title='ADM — Coruripe Food';toast('Alerta silenciado. O pedido continua na lista.');}
+let pedidosSig='';
+const pedidosSignature=(orders)=>JSON.stringify(orders.map(o=>[o.id,o.status,o.paymentStatus,o.delivery&&o.delivery.status,o.delivery&&o.delivery.courierName,o.delivery&&o.delivery.payoutStatus]));
 async function pollOrders(){if(!token)return;
   try{const orders=await api('/api/panel/orders');
     adminOrders=orders.filter(o=>o.storeId==='senshi');checkNewOrders(adminOrders);
+    // atualiza a tela sozinho: aceitou/saiu/chegou/entregou aparece sem recarregar
+    if(currentTab==='pedidos'&&pedidosSignature(adminOrders)!==pedidosSig
+      &&!(document.activeElement&&document.activeElement.id==='pedidos_date')){
+      const y=window.scrollY;renderPedidos(orders);window.scrollTo(0,y);}
   }catch(e){/* rede falhou: tenta no próximo ciclo */}}
-if(typeof setInterval!=='undefined')setInterval(pollOrders,10000);
+if(typeof setInterval!=='undefined')setInterval(pollOrders,5000);
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollOrders();});
+  if(typeof window!=='undefined'&&window.addEventListener)window.addEventListener('focus',pollOrders);}
 
 async function viewCaixa(){
   const cash=await api('/api/panel/cash?storeId=senshi').catch(()=>null);
@@ -272,8 +281,20 @@ async function viewPedidos(){
   try{orders=await api('/api/panel/orders');}catch(e){
     $('view').innerHTML='<h2>Pedidos do SENSHI</h2><div class="card"><p>Não consegui carregar os pedidos.</p><button class="btn" onclick="viewPedidos()">Tentar de novo</button></div>';
     throw e;}
-  adminOrders=orders.filter(o=>o.storeId==='senshi');
-  orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
+  renderPedidos(orders);
+}
+function deliveryBadge(o){
+  const d=o.delivery;if(!d||!['aceita','coletada','chegou','entregue'].includes(d.status))return '';
+  const nome=d.courierName?' — '+esc(d.courierName):'';
+  const etapa=d.status==='entregue'?' • ✅ Entregador entregou'+nome
+    :d.status==='chegou'?' • 📍 Chegou no cliente'
+    :d.status==='coletada'?' • 🛵 Saiu pra entrega':' • vem retirar';
+  return `<span class="btn small green" style="display:inline-block;cursor:default">✅ Entregador aceitou a corrida${nome}${etapa}</span>`;
+}
+function renderPedidos(allOrders){
+  adminOrders=allOrders.filter(o=>o.storeId==='senshi');
+  pedidosSig=pedidosSignature(adminOrders);
+  const orders=pedidosData?adminOrders.filter(o=>new Date(o.createdAt).toLocaleDateString('en-CA',{timeZone:'America/Maceio'})===pedidosData):adminOrders;
   checkNewOrders(adminOrders);
   $('view').innerHTML=`<h2>Pedidos do SENSHI</h2>
   <div class="card"><h3>📅 Pedidos de um dia</h3>
@@ -290,7 +311,7 @@ async function viewPedidos(){
     <p class="muted">${new Date(o.createdAt).toLocaleString('pt-BR')} • ${esc(o.customerName)} • ${esc(o.bairro)}</p>
     ${o.items.map(l=>`<div class="line"><span>${l.qty}× ${esc(l.name)}</span><span>${brl(l.price*l.qty)}</span></div>`).join('')}
     ${o.discount?`<div class="line"><span>🎟️ Cupom ${esc(o.couponCode)}</span><span>−${brl(o.discount)}</span></div>`:''}
-    ${o.delivery&&o.delivery.status!=='cancelada'?`<p class="muted">${({ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',aceita:'🛵 Entregador aceitou, vem retirar',coletada:'🛵 Saiu com o entregador',chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregue pelo entregador'}[o.delivery.status]||esc(o.delivery.status))}${o.delivery.courierName?' • <b>'+esc(o.delivery.courierName)+'</b>':''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • cliente pagou o entregador '+(o.delivery.payoutMethod==='dinheiro'?'em dinheiro':'no Pix'):' • pagamento do entregador pendente'):''}</p>`:''}
+    ${o.delivery&&o.delivery.status!=='cancelada'?`<p class="muted">${({ofertada:'⏳ Oferta enviada pros entregadores online — quem aceitar primeiro fica',aceita:'🛵 Entregador aceitou a corrida, vem retirar',coletada:'🛵 Saiu com o entregador',chegou:'📍 Entregador chegou no cliente',entregue:'✅ Entregador entregou'}[o.delivery.status]||esc(o.delivery.status))}${o.delivery.courierName?' • <b>'+esc(o.delivery.courierName)+'</b>':''} • entregador recebe ${brl(o.courierAmount)}${o.delivery.status==='entregue'?(o.delivery.payoutStatus==='pago'?' • cliente pagou o entregador '+(o.delivery.payoutMethod==='dinheiro'?'em dinheiro':'no Pix'):' • pagamento do entregador pendente'):''}</p>`:''}
     ${o.payment==='dinheiro'?`<p class="muted">💵 Dinheiro na entrega${o.changeFor?' • troco pra '+brl(o.changeFor)+' (volta '+brl(o.changeFor-o.total)+')':' • sem troco'}${o.status!=='recusado'?' • comissão de '+brl((o.commissionAmount||0)+(o.deliveryCommissionAmount||0))+' <b>acumulada</b> pra descontar no próximo Pix/cartão':''}</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
@@ -300,8 +321,7 @@ async function viewPedidos(){
     ${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparação']],preparando:[['pronto','✅ Pedido pronto']],pronto:[],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`
-      :o.delivery&&o.delivery.status==='aceita'
-        ?`<span class="btn small green" style="display:inline-block;cursor:default">✅ Entregador aceitou${o.delivery.courierName?' — '+esc(o.delivery.courierName):''}</span>`:''}
+      :deliveryBadge(o)}
     <button class="btn small ghost" onclick="printOrder('${o.id}')">🖨️ Imprimir comanda</button></div>
   </div>`).join(''):'<div class="empty">Nenhum pedido ainda.</div>');
 }
