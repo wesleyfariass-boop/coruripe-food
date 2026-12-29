@@ -287,6 +287,38 @@ function dbQuery(text, params) {
   const client = dbContext.getStore();
   return client ? client.query(text, params) : pool.query(text, params);
 }
+/* Anúncio do SENSHI na home (2026-12-29): sumiu depois da trava da
+   API — pode ter vencido a duração ou sido desativado/apagado na
+   confusão de estado. Recoloca UMA vez só (flag na settings): se já
+   existe anúncio do SENSHI, reativa o mais recente sem prazo; se não
+   existe nenhum, cria o do Combo 02. Depois disso o Wesley manda no
+   ADM — desativar/apagar lá não volta sozinho. */
+function restoreSenshiAd(s) {
+  s.settings = s.settings || {};
+  if ((s.settings.senshiAdRestoredVersion || 0) >= 1) return false;
+  s.settings.senshiAdRestoredVersion = 1;
+  if (!(s.stores || []).some((x) => x.id === 'senshi')) return true;
+  s.ads = Array.isArray(s.ads) ? s.ads : [];
+  const senshiAds = s.ads.filter((a) => a.storeId === 'senshi')
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const vivo = senshiAds.some((a) => a.active
+    && !(a.expiresAt && Date.parse(a.expiresAt) <= Date.now()));
+  if (vivo) return true;
+  if (senshiAds.length) {
+    const ad = senshiAds[0];
+    ad.active = true;
+    ad.expiresAt = null; ad.durationValue = null; ad.durationUnit = '';
+    if (!ad.image) ad.image = '/images/senshi/combo02.jpg';
+    if (ad.sort === null || ad.sort === undefined) ad.sort = 0;
+  } else {
+    s.ads.push({ id: uid('anuncio'), title: 'Combo 02',
+      text: 'Peça agora no SENSHI', image: '/images/senshi/combo02.jpg',
+      link: '', storeId: 'senshi', sort: 0,
+      durationValue: null, durationUnit: '', expiresAt: null,
+      active: true, createdAt: new Date().toISOString() });
+  }
+  return true;
+}
 function normalizeState() {
   let dirty = false;
   if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
@@ -305,6 +337,7 @@ function normalizeState() {
     state.settings.adPriceDay = 30; dirty = true; }
   dirty = migrateShowcaseStores(state) || dirty;
   dirty = migrateItalianBox(state) || dirty;
+  dirty = restoreSenshiAd(state) || dirty;
   // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
   if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
     state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
