@@ -790,6 +790,7 @@ const panelOrder = (o) => {
   let out = o.mp ? { ...o, mp: { paymentId: o.mp.paymentId, status: o.mp.status,
     method: o.mp.method || 'pix', paymentMethodId: o.mp.paymentMethodId || null,
     installments: o.mp.installments || null, applicationFee: o.mp.applicationFee } } : { ...o };
+  out.usePlatformCourier = storeUsesPlatformCourier(o.storeId);
   const d = o.delivery;
   if (d && d.courierId) {
     const courier = (state && state.couriers || []).find((c) => c.id === d.courierId);
@@ -812,7 +813,16 @@ const createDeliveryOffer = (o, auto) => {
     courierWhatsapp: '', offeredAt: new Date().toISOString(),
     payoutStatus: 'pendente', paidAt: null, auto: !!auto };
 };
+/* Opção da loja (painel do parceiro, 2026-12-31): usar ou não o
+   entregador da plataforma. Sem o campo (loja antiga) = usa, como
+   sempre foi. Desligado = entrega própria: pronto NÃO oferta e o
+   botão manual não chama; a loja marca saiu/entregue na mão. */
+const storeUsesPlatformCourier = (storeId) => {
+  const s = findStore(storeId);
+  return !s || s.usePlatformCourier !== false;
+};
 const offerCourierIfReady = (o) => {
+  if (!storeUsesPlatformCourier(o.storeId)) return false;
   if (!['pronto', 'saiu'].includes(o.status)) return false;
   if (o.paymentStatus !== 'pago' && !isCashOrder(o)) return false;
   if (o.delivery) return false;
@@ -1035,6 +1045,7 @@ app.post('/api/stores/signup', async (req, res) => {
   const store = { id, name, category, emoji, city, description: '', ownerName,
     whatsapp, pixKey: String(b.pixKey || '').trim().slice(0, 120),
     commissionPct: 7, deliveryTime: '30-45 min', rating: null, image: '',
+    usePlatformCourier: true,
     address: '', instagram: '', hours: '', isExample: false,
     opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     pendingOwner: true, open: false, sort: 50, signupAt: new Date().toISOString(),
@@ -1485,7 +1496,8 @@ app.patch('/api/panel/orders/:id/status', needStoreOrAdmin, async (req, res) => 
   /* Saiu pra entrega só depois que o entregador aceitar E retirar:
      quem marca é ele ao coletar (passo coletada põe o pedido em saiu).
      A loja não adianta essa etapa na mão. */
-  if (req.body.status === 'saiu' && !['coletada', 'chegou', 'entregue'].includes(o.delivery && o.delivery.status))
+  if (req.body.status === 'saiu' && storeUsesPlatformCourier(o.storeId)
+      && !['coletada', 'chegou', 'entregue'].includes(o.delivery && o.delivery.status))
     return res.status(400).json({ error: 'Saiu pra entrega só depois que o entregador aceitar e retirar o pedido' });
   const wasRefused = o.status === 'recusado';
   o.status = req.body.status;
@@ -1566,6 +1578,11 @@ app.patch('/api/panel/store', needStoreOrAdmin, async (req, res) => {
   }
   for (const k of ['description', 'address', 'category', 'deliveryTime', 'instagram'])
     if (b[k] !== undefined) s[k] = String(b[k]).trim().slice(0, 200);
+  if (b.usePlatformCourier !== undefined) {
+    if (b.usePlatformCourier !== true && b.usePlatformCourier !== false)
+      return res.status(400).json({ error: 'informe se quer usar o entregador da plataforma' });
+    s.usePlatformCourier = b.usePlatformCourier;
+  }
   await save();
   res.json({ ...publicStore(s), ownerName: s.ownerName || '' });
 });
@@ -1914,6 +1931,8 @@ app.post('/api/panel/orders/:id/call-courier', needStoreOrAdmin, async (req, res
     return res.status(403).json({ error: 'pedido de outra loja' });
   if (req.auth.role === 'admin' && o.storeId !== OWNER_STORE_ID)
     return res.status(403).json({ error: 'quem chama o entregador é o dono da loja, no painel dele' });
+  if (!storeUsesPlatformCourier(o.storeId))
+    return res.status(400).json({ error: 'sua loja está com entrega própria — liga o entregador da plataforma no Config pra chamar' });
   if (o.paymentStatus !== 'pago' && !isCashOrder(o))
     return res.status(400).json({ error: 'só chama entregador depois que o pedido estiver pago (ou em dinheiro na entrega)' });
   if (!['pronto', 'saiu'].includes(o.status))
@@ -1979,6 +1998,7 @@ app.post('/api/admin/stores', needAdmin, async (req, res) => {
     ownerName: String(b.ownerName || '').slice(0, 80),
     commissionPct: Math.max(0, Math.min(50, Number(b.commissionPct) || 0)),
     deliveryTime: b.deliveryTime || '30-45 min', rating: null, image: b.image || '',
+    usePlatformCourier: b.usePlatformCourier !== false,
     address: b.address || '', instagram: b.instagram || '', hours: b.hours || '',
     opensAt: hours.opensAt, closesAt: hours.closesAt, manualOverride: null,
     isExample: !!b.isExample, pendingOwner: !!b.pendingOwner,
