@@ -3,6 +3,34 @@
 body.cliente{background:var(--fundo);color:var(--ink);padding-bottom:110px}
 body.cliente a{color:var(--vermelho)}
 
+/* tela de abertura (2026-12-30): própria do Coruripe Food — fundo
+   laranja da logo, logo entrando no centro e sushi/hambúrguer/carrinho
+   flutuando em volta. Some sozinha em ~2s por CSS (mesmo se o JS
+   falhar) e o JS remove do DOM: uma vez por abertura, sem travar a
+   home, que carrega por baixo. Tocar pula a abertura. */
+#abertura{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#ff7a00,#ff5a00 55%,#f53d00);color:#fff;cursor:pointer;animation:abertura-sai .45s ease-in 2s forwards}
+.abertura-centro{text-align:center;padding:24px 18px}
+.abertura-palco{position:relative;width:min(340px,88vw);height:216px;margin:0 auto;display:flex;align-items:center;justify-content:center}
+.abertura-logo{width:min(148px,40vw);aspect-ratio:1;object-fit:cover;border-radius:30%;border:4px solid rgba(255,255,255,.9);box-shadow:0 24px 50px rgba(120,30,0,.38);animation:abertura-logo .85s cubic-bezier(.2,1.4,.3,1) both}
+.abertura-item{position:absolute;z-index:2;width:clamp(60px,18vw,76px);aspect-ratio:1;border-radius:50%;background:rgba(255,255,255,.96);box-shadow:0 14px 30px rgba(120,30,0,.30);display:flex;align-items:center;justify-content:center;animation:abertura-item .7s cubic-bezier(.2,1.4,.3,1) both,abertura-flutua 2.4s ease-in-out .9s infinite alternate}
+.abertura-item svg{width:72%;height:72%}
+.item-sushi{left:0;top:8px;--giro:-9deg;animation-delay:.25s,.9s}
+.item-carrinho{right:0;top:22px;--giro:8deg;animation-delay:.42s,1.05s}
+.item-hamburguer{right:26px;bottom:-4px;--giro:-5deg;animation-delay:.58s,1.2s}
+.abertura-nome{font-size:clamp(30px,9vw,38px);font-weight:900;letter-spacing:.2px;line-height:1.1;margin-top:18px;text-shadow:0 2px 14px rgba(120,30,0,.35);animation:abertura-texto .6s ease .38s both}
+.abertura-nome span{font-style:italic;font-family:Georgia,serif}
+.abertura-frase{font-size:clamp(15px,4.6vw,18px);font-weight:650;opacity:.97;margin:9px 0 0;text-shadow:0 1px 8px rgba(120,30,0,.35);animation:abertura-texto .6s ease .56s both}
+#abertura.abertura-fechando{animation:none;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .32s ease,visibility .32s}
+@keyframes abertura-logo{0%{opacity:0;transform:translateY(28px) scale(.55) rotate(-7deg)}60%{opacity:1;transform:translateY(-7px) scale(1.06) rotate(2deg)}100%{opacity:1;transform:none}}
+@keyframes abertura-item{0%{opacity:0;transform:scale(.3) rotate(var(--giro))}100%{opacity:1;transform:scale(1) rotate(var(--giro))}}
+@keyframes abertura-flutua{from{transform:translateY(0) rotate(var(--giro))}to{transform:translateY(-10px) rotate(calc(var(--giro) + 5deg))}}
+@keyframes abertura-texto{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes abertura-sai{to{opacity:0;visibility:hidden;pointer-events:none}}
+@media (prefers-reduced-motion:reduce){
+  #abertura{animation-delay:.7s}
+  .abertura-logo,.abertura-item,.abertura-nome,.abertura-frase{animation:none}
+}
+
 /* topo com foto da Praia do Pontal de Coruripe (farol) ao fundo, sem véu:
    a foto aparece limpa e o nome/endereço ficam legíveis pela sombra.
    Enquadramento descido (58%) pra mostrar mais praia/mar e menos céu.

@@ -2,6 +2,28 @@
 const $ = (id) => document.getElementById(id);
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* Tela de abertura: aparece uma vez por abertura (só existe no HTML
+   inicial e é removida do DOM, nunca recriada ao voltar pra home).
+   A home carrega por baixo em paralelo; aos 2s ela some, tocar pula,
+   e há uma remoção de segurança pra nunca travar o app. O CSS também
+   esconde sozinho caso este JS não rode. */
+let aberturaFechada = false;
+function fecharAbertura() {
+  if (aberturaFechada) return;
+  aberturaFechada = true;
+  const el = $('abertura');
+  if (!el) return;
+  el.classList.add('abertura-fechando');
+  setTimeout(() => el.remove(), 350);
+}
+(function aberturaUmaVez() {
+  const el = $('abertura');
+  if (!el) return;
+  el.addEventListener('click', fecharAbertura);
+  setTimeout(fecharAbertura, 2000);
+  setTimeout(() => { const e = $('abertura'); if (e) e.remove(); }, 2800);
+})();
 let stores = [], bairros = {}, cat = 'Todos', current = null, menuItems = [];
 let cidade = 'Coruripe';
 /* Região oculta: sem botão. Detecta pela localização/mapa e muda o nome
@@ -82,9 +104,10 @@ function renderAnuncios() {
     anuncie.insertAdjacentHTML('beforebegin', html);
   } else box.innerHTML = html;
 }
-/* Card "Anuncie aqui" (2026-12-30): sem valor na home — só o botão
-   "Quero anunciar" pro WhatsApp do Wesley; os valores ele manda no
-   direct. O link fica no HTML, sem buscar preço no servidor. */
+/* Card "Anuncie aqui" (2026-12-30): sem valor visível na home — só o
+   botão "Quero anunciar" pro WhatsApp do Wesley. Valores, tempos e
+   condições (1h R$ 5 / 1 dia R$ 30, carrossel da home, Pix, arte/logo
+   e link da loja) vão só na mensagem pronta do link no HTML. */
 async function load(tentativa = 0) {
   try {
     [stores, bairros, anuncios] = await Promise.all([api('/api/stores'), api('/api/bairros'),
@@ -564,6 +587,7 @@ checkLastOrder();
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); promptNativo = e; mostrar(); });
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   function mostrar() {
+    if (document.getElementById('abertura')) { setTimeout(mostrar, 1200); return; }
     if (document.getElementById('cf-instalar')) return;
     const bar = document.createElement('div');
     bar.id = 'cf-instalar';
@@ -579,6 +603,6 @@ checkLastOrder();
     if (sim) sim.onclick = async () => { if (promptNativo) { promptNativo.prompt(); await promptNativo.userChoice; } bar.remove(); };
     document.getElementById('cf-instalar-nao').onclick = () => { localStorage.setItem('cf_instalar_nao', '1'); bar.remove(); };
   }
-  if (ios) setTimeout(mostrar, 1500);
+  if (ios) setTimeout(mostrar, 2700);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 })();
