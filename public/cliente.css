@@ -14,6 +14,7 @@ body.cliente a{color:var(--vermelho)}
 .abertura-logo{width:min(148px,40vw);aspect-ratio:1;object-fit:cover;border-radius:30%;border:4px solid rgba(255,255,255,.9);box-shadow:0 24px 50px rgba(120,30,0,.38);animation:abertura-logo .85s cubic-bezier(.2,1.4,.3,1) both}
 .abertura-item{position:absolute;z-index:2;width:clamp(60px,18vw,76px);aspect-ratio:1;border-radius:50%;background:rgba(255,255,255,.96);box-shadow:0 14px 30px rgba(120,30,0,.30);display:flex;align-items:center;justify-content:center;animation:abertura-item .7s cubic-bezier(.2,1.4,.3,1) both,abertura-flutua 2.4s ease-in-out .9s infinite alternate}
 .abertura-item svg{width:72%;height:72%}
+.item-sushi svg{width:88%;height:88%} /* sushi maior pra ler nori/arroz/salmão */
 .item-sushi{left:0;top:8px;--giro:-9deg;animation-delay:.25s,.9s}
 .item-carrinho{right:0;top:22px;--giro:8deg;animation-delay:.42s,1.05s}
 .item-hamburguer{right:26px;bottom:-4px;--giro:-5deg;animation-delay:.58s,1.2s}
