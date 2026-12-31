@@ -206,7 +206,7 @@ async function show(){$('login').style.display='none';$('app').style.display='bl
   renderAlertBox();renderClaim();renderBalance(myStore.commissionBalance);
   // áudio só destrava com toque: primeiro toque na tela retoma o sino
   document.addEventListener('pointerdown',()=>{if(alertOn())ensureAudio();},{once:true});
-  renderHours();
+  renderHours();renderCourierOption();
   $('pendingbox').innerHTML=myStore.pendingOwner
     ? '<div class="card"><h3>⏳ Aguardando aprovação</h3><p class="muted">Sua loja já aparece no app como <b>EM BREVE</b>, sem receber pedido ainda. Pra terminar o cadastro: <b>1)</b> troca a senha se entrou com a temporária; <b>2)</b> completa <b>🏪 Dados da loja</b> (seu nome e WhatsApp); <b>3)</b> confere cardápio e horário aqui embaixo; <b>4)</b> <b>conecta seu Mercado Pago</b> — é isso que libera os pedidos (Pix, cartão ou dinheiro — a comissão do dinheiro acumula e desconta no próximo Pix/cartão). Depois que o dono do app aprovar <b>e</b> o Mercado Pago estiver conectado, os pedidos liberam.</p></div>'
     : '';
@@ -236,6 +236,19 @@ async function toggleOpen(){try{myStore=await api('/api/panel/store/open',{metho
   localStorage.setItem('cf_store',JSON.stringify(myStore));renderHours();
   toast(!myStore.open?'Loja fechada':(myStore.paymentEnabled??myStore.mpConnected)?'Loja aberta recebendo pedidos':'Loja aberta, mas sem Mercado Pago conectado ela não recebe pedidos');}
   catch(e){$('open').checked=myStore.open;toast(e.message);}}
+function renderCourierOption(){
+  const on=!myStore||myStore.usePlatformCourier!==false;
+  const box=$('use_platform_courier');if(box)box.checked=on;
+  const st=$('courier_status');
+  if(st)st.innerHTML=on?'Agora: 🛵 <b>usando o entregador da plataforma</b> — pedido pronto chama os online sozinho.'
+    :'Agora: 🏪 <b>entrega própria</b> — o app não chama entregador, sua loja entrega.';
+}
+async function togglePlatformCourier(){
+  const on=$('use_platform_courier').checked;
+  try{myStore=await api('/api/panel/store',{method:'PATCH',body:JSON.stringify({usePlatformCourier:on})});
+    localStorage.setItem('cf_store',JSON.stringify(myStore));renderCourierOption();loadOrders();
+    toast(on?'🛵 Entregador da plataforma ligado! Pedido pronto chama sozinho.':'🏪 Entrega própria: o app não chama entregador.');
+  }catch(e){renderCourierOption();toast(e.message);}}
 function renderHours(){
   $('open').checked=!!myStore.open;
   $('open').disabled=!!myStore.pendingOwner;
@@ -289,9 +302,9 @@ async function loadOrders(){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<br>✅ Neste pagamento também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<br>⏳ Se este pagamento aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.`:''}</p>
     ${deliveryHtml(o)}
-    <div class="row">${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    <div class="row">${o.usePlatformCourier!==false&&(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
-    ${(NEXT[o.status]||[]).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
+    ${(o.status==='pronto'&&o.usePlatformCourier===false?[['saiu','🛵 Saiu pra entrega (entrega própria)']]:(NEXT[o.status]||[])).map(([s,l])=>`<button class="btn small ${s==='recusado'?'red':''}" onclick="setStatus('${o.id}','${s}')">${l}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`
       :deliveryBadge(o)}

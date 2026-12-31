@@ -66,6 +66,12 @@ h2{font-size:22px}
       <button class="btn small ghost" id="hours_auto" style="display:none" onclick="autoHours()">Voltar ao horário automático</button>
       <button class="btn small ghost" onclick="clearHours()">Sem horário (abrir/fechar na mão)</button>
     </div></div>
+  <div class="card"><h3>🛵 Entregador da plataforma</h3>
+    <p class="muted" id="courier_status"></p>
+    <label style="display:flex;align-items:center;gap:10px;font-size:17px">
+      <input type="checkbox" id="use_platform_courier" style="width:26px;height:26px" onchange="togglePlatformCourier()">
+      Usar entregador da plataforma</label>
+    <p class="muted">Ligado: quando você marcar <b>Pedido pronto</b>, o app chama os entregadores online sozinho. Desligado: <b>sua loja entrega</b> — o app não chama ninguém e você marca <b>Saiu pra entrega</b> e <b>Entregue</b> na mão.</p></div>
   <div class="card"><h3>💳 Mercado Pago</h3><div id="mpbox"><p class="muted">Conferindo…</p></div></div>
   <div class="card"><h3>⭐ Avaliações da sua loja</h3><div id="ratingsbox"><p class="muted">Carregando…</p></div></div>
   </div>

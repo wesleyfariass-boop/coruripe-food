@@ -316,9 +316,9 @@ function renderPedidos(allOrders){
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='descontada'?`<p class="muted">✅ Também descontou <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro neste pagamento.</p>`:''}
     ${o.accumulatedCommission&&o.accumulatedCommission.status==='reservada'?`<p class="muted">⏳ Aguardando pagamento: se aprovar, desconta também <b>${brl(o.accumulatedCommission.amount)}</b> de comissão acumulada do dinheiro.</p>`:''}
     <div class="line total"><span>Total ${brl(o.total)}</span><span class="muted">comissão ${brl(o.commissionAmount)}</span></div>
-    <div class="row">${(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
+    <div class="row">${o.usePlatformCourier!==false&&(o.paymentStatus==='pago'||o.payment==='dinheiro')&&['pronto','saiu'].includes(o.status)&&(!o.delivery||o.delivery.status==='cancelada')
       ?`<button class="btn small" onclick="callCourier('${o.id}')">🛵 Chamar entregador</button>`:''}
-    ${({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparação']],preparando:[['pronto','✅ Pedido pronto']],pronto:[],saiu:[['entregue','✅ Entregue']]}[o.status]||[]).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
+    ${((o.status==='pronto'&&o.usePlatformCourier===false)?[['saiu','🛵 Saiu pra entrega (entrega própria)']]:({recebido:[['aceito','✅ Aceitar'],['recusado','Recusar']],aceito:[['preparando','👨‍🍳 Preparação']],preparando:[['pronto','✅ Pedido pronto']],pronto:[],saiu:[['entregue','✅ Entregue']]}[o.status]||[])).map(([st,lb])=>`<button class="btn small ${st==='recusado'?'red':''}" onclick="setOrderStatus('${o.id}','${st}')">${lb}</button>`).join('')}
     ${o.delivery&&o.delivery.status==='ofertada'
       ?`<button class="btn small ghost" onclick="cancelCourier('${o.id}')">Cancelar oferta</button>`
       :deliveryBadge(o)}
@@ -423,7 +423,7 @@ async function viewAnuncios(){
   $('view').innerHTML=`${backBtn()}<h2>📣 Anúncios</h2>
     <p class="muted" style="margin:0 18px 12px">Banner na home do app, abaixo das categorias — espaço pra tu vender pras lojas. Toca no anúncio e abre a loja ou o link. Sem anúncio ativo, nada aparece na home.</p>
     <div class="card"><h3>💰 Preço do anúncio</h3>
-    <p class="muted">Aparece no card "Anuncie aqui" da home, com botão pro teu WhatsApp por plano. Muda quando quiser.</p>
+    <p class="muted">Só pra tua referência: a home não mostra valor, só o botão "Quero anunciar" pro teu WhatsApp — valores, tempos e condições vão na mensagem pronta que a pessoa te manda.</p>
     <div style="display:flex;gap:10px">
       <div style="flex:1"><label>1 hora (R$)</label><input id="ad_price_hour" inputmode="decimal" value="${cfg.adPriceHour??5}"></div>
       <div style="flex:1"><label>1 dia (R$)</label><input id="ad_price_day" inputmode="decimal" value="${cfg.adPriceDay??30}"></div>
