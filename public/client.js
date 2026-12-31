@@ -82,21 +82,9 @@ function renderAnuncios() {
     anuncie.insertAdjacentHTML('beforebegin', html);
   } else box.innerHTML = html;
 }
-/* Card "Anuncie aqui": preço atual (R$5/hora e R$30/dia, Wesley muda
-   no ADM) e botão por plano abrindo o WhatsApp dele com a mensagem
-   pronta dizendo o plano. Sem resposta do servidor, fica o preço do
-   HTML. */
-const precoCurto = (n) => Number.isInteger(Number(n)) ? 'R$ ' + Number(n) : brl(n);
-function renderPrecosAnuncio(p) {
-  const hour = Number(p && p.hour), day = Number(p && p.day);
-  if (!Number.isFinite(hour) || !Number.isFinite(day)) return;
-  const zap = (plano, preco) => 'https://wa.me/5582993556168?text='
-    + encodeURIComponent(`Quero anunciar no Coruripe Food por ${plano} (${precoCurto(preco)})`);
-  if ($('precoAnuncioHora')) $('precoAnuncioHora').textContent = precoCurto(hour);
-  if ($('precoAnuncioDia')) $('precoAnuncioDia').textContent = precoCurto(day);
-  if ($('anuncieHora')) { $('anuncieHora').textContent = `1 hora · ${precoCurto(hour)}`; $('anuncieHora').href = zap('1 hora', hour); }
-  if ($('anuncieDia')) { $('anuncieDia').textContent = `1 dia · ${precoCurto(day)}`; $('anuncieDia').href = zap('1 dia', day); }
-}
+/* Card "Anuncie aqui" (2026-12-30): sem valor na home — só o botão
+   "Quero anunciar" pro WhatsApp do Wesley; os valores ele manda no
+   direct. O link fica no HTML, sem buscar preço no servidor. */
 async function load(tentativa = 0) {
   try {
     [stores, bairros, anuncios] = await Promise.all([api('/api/stores'), api('/api/bairros'),
@@ -109,7 +97,6 @@ async function load(tentativa = 0) {
     return;
   }
   renderAnuncios();
-  api('/api/ads/prices').then(renderPrecosAnuncio).catch(() => {});
   const cats = ['Todos', ...new Set(stores.map((s) => s.category))];
   $('chips').innerHTML = cats.map((c) => `<button class="cat ${c === cat ? 'on' : ''}" onclick="setCat('${esc(c)}')">
     <span class="circulo">${CAT_FOTO[c] ? `<img src="${CAT_FOTO[c]}" alt="">` : esc(CAT_EMOJI[c] || '🍽️')}</span>${esc(c)}</button>`).join('');
