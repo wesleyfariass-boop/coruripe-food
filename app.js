@@ -209,7 +209,7 @@ function seedState() {
      vitrine antigas continuam fora. */
   const italian = italianBoxStoreAndItems();
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2, comboGVersion: 1,
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2, comboGVersion: 2,
       deliveryCommissionPct: 20, // % da taxa de entrega pro Wesley (resto é do entregador)
       adPriceHour: 5, adPriceDay: 30 }, // preço do anúncio na home (Wesley muda no ADM)
     stores: [
@@ -320,23 +320,40 @@ function restoreSenshiAd(s) {
   return true;
 }
 /* Combo G no SENSHI (2027-01-01, pedido do Wesley, foto aprovada dele):
-   entra UMA vez no banco já no ar, logo depois do Combo 02. Depois
-   disso ele manda no painel — apagar/pausar lá não volta sozinho.
-   Comissão da loja não é tocada. */
+   v1 entrou UMA vez no banco já no ar, logo depois do Combo 02.
+   v2 (mesmo dia, correção dele: "na ordem, depois do quatro"):
+   Combo 01, 02, 03, 04, Combo G, Bora Bora — preservando a ordem
+   relativa do resto do cardápio. Depois disso ele manda no painel —
+   apagar/pausar lá não volta sozinho. Comissão não é tocada. */
 function ensureComboG(s) {
   s.settings = s.settings || {};
-  if ((s.settings.comboGVersion || 0) >= 1) return false;
-  s.settings.comboGVersion = 1;
+  const prev = s.settings.comboGVersion || 0;
+  if (prev >= 2) return false;
+  s.settings.comboGVersion = 2;
   if (!(s.stores || []).some((x) => x.id === 'senshi')) return true;
   s.items = Array.isArray(s.items) ? s.items : [];
-  if (s.items.some((x) => x.storeId === 'senshi' && (x.id === 'senshi_combog' || x.name === 'Combo G'))) return true;
-  for (const it of s.items) {
-    if (it.storeId === 'senshi' && (it.sort || 99) >= 3) it.sort = (it.sort || 99) + 1;
+  const isComboG = (x) => x.storeId === 'senshi'
+    && (x.id === 'senshi_combog' || x.name === 'Combo G'
+      || x.name === 'Combo 5' || x.name === 'Combo5');
+  let comboG = s.items.find(isComboG);
+  if (!comboG) {
+    if (prev >= 1) return true; // já entrou e ele apagou: não ressuscita
+    comboG = { id: 'senshi_combog', storeId: 'senshi', name: 'Combo G',
+      description: '10 uramaki hot, 10 uramaki cru, 5 dragon, 5 jow e 5 niguiri • 35 peças',
+      price: 109.9, category: 'Combos', image: '/images/senshi/combog.jpg',
+      available: true, sort: 99 };
+    s.items.push(comboG);
   }
-  s.items.push({ id: 'senshi_combog', storeId: 'senshi', name: 'Combo G',
-    description: '10 uramaki hot, 10 uramaki cru, 5 dragon, 5 jow e 5 niguiri • 35 peças',
-    price: 109.9, category: 'Combos', image: '/images/senshi/combog.jpg',
-    available: true, sort: 3 });
+  /* Reordena só o SENSHI: tira o Combo G da posição atual (3º na v1)
+     e recoloca logo depois do Combo 04, renumerando o sort na ordem
+     final — sem colisão e sem mexer na ordem dos demais itens. */
+  const senshiItems = s.items.filter((x) => x.storeId === 'senshi')
+    .sort((a, b) => (a.sort || 99) - (b.sort || 99));
+  senshiItems.splice(senshiItems.indexOf(comboG), 1);
+  let anchor = senshiItems.findIndex((x) => x.id === 'senshi_combo04' || x.name === 'Combo 04');
+  if (anchor < 0) anchor = senshiItems.findIndex((x) => x.id === 'senshi_combo02' || x.name === 'Combo 02');
+  senshiItems.splice(anchor + 1, 0, comboG);
+  senshiItems.forEach((it, i) => { it.sort = i + 1; });
   return true;
 }
 

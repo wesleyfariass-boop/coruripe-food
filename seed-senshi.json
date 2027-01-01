@@ -24,18 +24,6 @@
     "available": true
   },
   {
-    "id": "combog",
-    "name": "Combo G",
-    "description": "10 uramaki hot, 10 uramaki cru, 5 dragon, 5 jow e 5 niguiri",
-    "units": "35 peças",
-    "price": 109.9,
-    "category": "Combos",
-    "image": "/images/combog.jpg",
-    "badge": "Novo",
-    "sort_order": 3,
-    "available": true
-  },
-  {
     "id": "combo03",
     "name": "Combo 03",
     "description": "5 uramaki cru, 5 uramaki hot, 3 sashimis, 3 niguiri e 2 jow",
@@ -44,7 +32,7 @@
     "category": "Combos",
     "image": "/images/combo03.jpg",
     "badge": null,
-    "sort_order": 4,
+    "sort_order": 3,
     "available": true
   },
   {
@@ -56,6 +44,18 @@
     "category": "Combos",
     "image": "/images/combo04.jpg",
     "badge": null,
+    "sort_order": 4,
+    "available": true
+  },
+  {
+    "id": "combog",
+    "name": "Combo G",
+    "description": "10 uramaki hot, 10 uramaki cru, 5 dragon, 5 jow e 5 niguiri",
+    "units": "35 peças",
+    "price": 109.9,
+    "category": "Combos",
+    "image": "/images/combog.jpg",
+    "badge": "Novo",
     "sort_order": 5,
     "available": true
   },
