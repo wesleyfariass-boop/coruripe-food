@@ -209,7 +209,7 @@ function seedState() {
      vitrine antigas continuam fora. */
   const italian = italianBoxStoreAndItems();
   return {
-    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2,
+    settings: { adminPasswordHash: sha(ADMIN_PASSWORD), showcaseStoresVersion: 2, italianBoxVersion: 2, comboGVersion: 1,
       deliveryCommissionPct: 20, // % da taxa de entrega pro Wesley (resto é do entregador)
       adPriceHour: 5, adPriceDay: 30 }, // preço do anúncio na home (Wesley muda no ADM)
     stores: [
@@ -319,6 +319,27 @@ function restoreSenshiAd(s) {
   }
   return true;
 }
+/* Combo G no SENSHI (2027-01-01, pedido do Wesley, foto aprovada dele):
+   entra UMA vez no banco já no ar, logo depois do Combo 02. Depois
+   disso ele manda no painel — apagar/pausar lá não volta sozinho.
+   Comissão da loja não é tocada. */
+function ensureComboG(s) {
+  s.settings = s.settings || {};
+  if ((s.settings.comboGVersion || 0) >= 1) return false;
+  s.settings.comboGVersion = 1;
+  if (!(s.stores || []).some((x) => x.id === 'senshi')) return true;
+  s.items = Array.isArray(s.items) ? s.items : [];
+  if (s.items.some((x) => x.storeId === 'senshi' && (x.id === 'senshi_combog' || x.name === 'Combo G'))) return true;
+  for (const it of s.items) {
+    if (it.storeId === 'senshi' && (it.sort || 99) >= 3) it.sort = (it.sort || 99) + 1;
+  }
+  s.items.push({ id: 'senshi_combog', storeId: 'senshi', name: 'Combo G',
+    description: '10 uramaki hot, 10 uramaki cru, 5 dragon, 5 jow e 5 niguiri • 35 peças',
+    price: 109.9, category: 'Combos', image: '/images/senshi/combog.jpg',
+    available: true, sort: 3 });
+  return true;
+}
+
 function normalizeState() {
   let dirty = false;
   if (!Array.isArray(state.coupons)) { state.coupons = []; dirty = true; }
@@ -338,6 +359,7 @@ function normalizeState() {
   dirty = migrateShowcaseStores(state) || dirty;
   dirty = migrateItalianBox(state) || dirty;
   dirty = restoreSenshiAd(state) || dirty;
+  dirty = ensureComboG(state) || dirty;
   // ADMIN_PASSWORD da Vercel manda: se mudou, atualiza a senha do ADM
   if (process.env.ADMIN_PASSWORD && state.settings.adminPasswordHash !== sha(process.env.ADMIN_PASSWORD)) {
     state.settings.adminPasswordHash = sha(process.env.ADMIN_PASSWORD); dirty = true;
@@ -2395,6 +2417,7 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 app.initDb = initDb;
 app.migrateShowcaseStores = migrateShowcaseStores; // teste da migração
 app.migrateItalianBox = migrateItalianBox;
+app.ensureComboG = ensureComboG;
 app.storeOpenNow = storeOpenNow; // teste do horário
 app.inOpeningHours = inOpeningHours;
 app.stateForTest = () => state; // só teste local: simular pedido antigo (sem rota HTTP)
